@@ -1,4 +1,5 @@
 import time
+from collections import defaultdict
 from typing import List
 
 import numpy as np
@@ -85,18 +86,23 @@ class WoodelfExplainer:
                 exclude_zero_contribution_features=exclude_zero_contribution_features,
                 path_to_matrices_calculator=path_to_matrices_calculator, verbose=verbose
             )
-            zeros_series = pd.Series(0, index=X.index)
-            for feature in X.columns:
-                shap_value = shapley_values[feature] if feature in shapley_values.columns else zeros_series
-                interactions_with_feature = [pair for pair in shapley_ivs.columns if feature == pair[0]]
-                sum_interactions = shapley_ivs[interactions_with_feature].sum(axis=1)
-                shapley_ivs[(feature, feature)] = shap_value - sum_interactions
+            self._set_interactions_with_itself(shapley_ivs, shapley_values, X)
 
         if not as_df:
             return shapley_ivs.values.reshape(
                 len(X), len(X.columns), len(X.columns)
             )
         return shapley_ivs
+
+    @staticmethod
+    def _set_interactions_with_itself(shapley_ivs: pd.DataFrame, shapley_values: pd.DataFrame, X: pd.DataFrame):
+        pair_positions = defaultdict(list)
+        for position, (first_feature, _) in enumerate(shapley_ivs.columns):
+            pair_positions[first_feature].append(position)
+        zeros_series = pd.Series(0, index=X.index)
+        for feature in X.columns:
+            sum_interactions = shapley_ivs.iloc[:, pair_positions[feature]].sum(axis=1)
+            shapley_ivs[(feature, feature)] = shapley_values.get(feature, zeros_series) - sum_interactions
 
     def banzhaf_values(
             self, X, tree_limit: int = None,
