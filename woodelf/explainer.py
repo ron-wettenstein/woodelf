@@ -86,11 +86,22 @@ class WoodelfExplainer:
                 path_to_matrices_calculator=path_to_matrices_calculator, verbose=verbose
             )
             zeros_series = pd.Series(0, index=X.index)
+            # The positions of each feature's pairs, found in one pass over the columns. Searching all the
+            # pairs once per feature is quadratic in the number of features (397 x 157,609 pairs took ~5s)
+            pair_positions = {}
+            for position, pair in enumerate(shapley_ivs.columns):
+                pair_positions.setdefault(pair[0], []).append(position)
+            no_pairs_sum = np.zeros(len(X))  # what pandas sums over no columns: float64 zeros
+            diagonal = {}
             for feature in X.columns:
                 shap_value = shapley_values[feature] if feature in shapley_values.columns else zeros_series
-                interactions_with_feature = [pair for pair in shapley_ivs.columns if feature == pair[0]]
-                sum_interactions = shapley_ivs[interactions_with_feature].sum(axis=1)
-                shapley_ivs[(feature, feature)] = shap_value - sum_interactions
+                if feature in pair_positions:
+                    sum_interactions = shapley_ivs.iloc[:, pair_positions[feature]].sum(axis=1).to_numpy()
+                else:
+                    sum_interactions = no_pairs_sum
+                diagonal[(feature, feature)] = shap_value.to_numpy() - sum_interactions
+            for pair, values in diagonal.items():
+                shapley_ivs[pair] = values
 
         if not as_df:
             return shapley_ivs.values.reshape(
