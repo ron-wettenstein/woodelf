@@ -148,17 +148,6 @@ def woodelf_for_high_depth(
         path_to_matrices_calculator = create_high_depth_woodelf_p2s(metric=metric, max_depth=effective_max_decision_pattern_length, GPU=GPU)
     consumer_data, background_data = consumer_and_background_to_dict(consumer_data, background_data, GPU, model_obj)
 
-    data_len = len(next(iter(consumer_data.values()))) + (0 if background_data is None else len(next(iter(background_data.values()))))
-    if GPU and (model_obj.max_depth > 12 or data_len < 10 * (2 ** model_obj.max_depth)):
-        # If the max depth is too large or the data size is smaller than (or within the same order of magnitude as)
-        # the number of patterns - skip the neighbor leaf trick. It will be slower to apply it than to return the
-        # regular computation.
-        # On CPU the trick is always applied: in the benchmarks (docs/woodelf_hybrid_thresholds_29_11_2026.html) it
-        # was faster in 74 of 138 configs, within 5% in 59 and at most ~17% slower in the other 5, also for small data
-        # and deep trees. The GPU keeps this cutoff until it is benchmarked on a GPU.
-        use_neighbor_leaf_trick = False
-
-
     values = {}
     for tree_index, tree in tqdm(list(enumerate(model_obj.trees)),
                                  desc="Preprocessing the trees and computing SHAP",
