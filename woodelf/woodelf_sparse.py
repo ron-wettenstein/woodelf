@@ -11,9 +11,9 @@ from woodelf.core.cube_metric import CubeMetric, ShapleyValues, BanzhafValues, S
 from woodelf.core.decision_patterns import decision_patterns_generator, ignore_right_neighbor
 from woodelf.core.path_to_s_vectors.base_p2s import PathToSVectors
 from woodelf.core.path_to_s_vectors.lts_recursive_p2s import LTSRecursivePathToSVectors
-from woodelf.core.path_to_s_vectors.mn_background_p2s import MNBackgroundMatrixMultiplicationFasterPathToSVectors, \
-    MNBackgroundPathToSVectors
+from woodelf.core.path_to_s_vectors.mn_background_p2s import MNBackgroundMatrixMultiplicationFasterPathToSVectors
 from woodelf.core.path_to_s_vectors.mn_background_cii_p2s import MNBackgroundCIIPathToSVectors
+from woodelf.core.path_to_s_vectors.woodelfhd_v2_p2s import HighDepthWoodelfV2CardinalityInteractionIndicesPathToSVectors
 from woodelf.core.trees.decision_trees_ensemble import DecisionTreeNode
 from woodelf.core.trees.parse_models import load_decision_tree_ensemble_model
 from woodelf.core.utils import get_unique_features_in_path, get_covers_vector, consumer_and_background_to_dict, \
@@ -28,12 +28,14 @@ except ModuleNotFoundError:
     cp = None
     IMPORTED_CP = False
 
-# The thresholds were benchmarked on CPU against woodelf 0.5.0 (WoodelfHD v2), see docs/woodelf_hybrid_thresholds.html
-_MAX_DEPTH_FOR_HIGH_WOODELF = 24  # deeper, WoodelfHD's O(2^D) vectors per leaf take gigabytes
-_HIGH_WOODELF_VALUES_DEPTH_OFFSET = 11  # values: sparse WOODELF once depth > 11 + log2(background rows)
-_HIGH_WOODELF_CII_DEPTH_OFFSET = 7  # CardinalityInteractionIndicesMetric still runs on WoodelfHD v1
+# The thresholds were benchmarked on a Colab CPU against woodelf main 8c90f32 (WoodelfHD v2 and v2 CII), see
+# docs/woodelf_hybrid_thresholds.html
+_MAX_DEPTH_FOR_HIGH_WOODELF = 25  # deeper, WoodelfHD's O(2^D) vectors per leaf take gigabytes
+_HIGH_WOODELF_VALUES_DEPTH_OFFSET = 9  # values: sparse WOODELF once depth > 9 + log2(background rows)
+_HIGH_WOODELF_INTERACTIONS_DEPTH_OFFSET = 15  # interaction values and CII metrics: once depth > 15 + log2(background rows)
+_HIGH_WOODELF_CII_DEPTH_OFFSET = 7  # a CardinalityInteractionIndicesMetric that v2 CII does not support runs on WoodelfHD v1
 _MAX_DEPTH_FOR_CII_HIGH_WOODELF = 18  # v1 keeps a diagonal per pair: O(D^2 * 2^D) memory
-_MAX_DEPTH_FOR_PATH_DEPENDENT_HIGH_WOODELF = {ShapleyValues: 16, ShapleyInteractionValues: 22, BanzhafValues: 10}
+_MAX_DEPTH_FOR_PATH_DEPENDENT_HIGH_WOODELF = {ShapleyValues: 15, ShapleyInteractionValues: 22, BanzhafValues: 7}
 _SUPPORTED_SPARSE_BACKGROUND_METRICS = (ShapleyValues, BanzhafValues, CardinalityInteractionIndicesMetric,
                                         ShapleyInteractionValues, BanzhafInteractionValues)
 _SUPPORTED_SPARSE_PATH_DEPENDENT_METRICS = (ShapleyValues, BanzhafValues, ShapleyInteractionValues)
@@ -51,10 +53,11 @@ def use_sparse_approach(depth, metric, is_background, background_size=None):
             return False
         if depth > _MAX_DEPTH_FOR_HIGH_WOODELF:
             return True
-        if isinstance(metric, CardinalityInteractionIndicesMetric):
-            return depth > min(_MAX_DEPTH_FOR_CII_HIGH_WOODELF, _HIGH_WOODELF_CII_DEPTH_OFFSET + math.log2(background_size))
-        if metric.INTERACTION_VALUE:  # WoodelfHD v2: three shared s vectors give every pair
-            return False
+        if isinstance(metric, CardinalityInteractionIndicesMetric) and \
+                not HighDepthWoodelfV2CardinalityInteractionIndicesPathToSVectors.supports_metric(metric):
+            return depth > min(_HIGH_WOODELF_CII_DEPTH_OFFSET + math.log2(background_size), _MAX_DEPTH_FOR_CII_HIGH_WOODELF)
+        if metric.INTERACTION_VALUE:  # WoodelfHD v2: three shared s vectors give every pair (v2 CII: k + 1 give every k-subset)
+            return depth > _HIGH_WOODELF_INTERACTIONS_DEPTH_OFFSET + math.log2(background_size)
         return depth > _HIGH_WOODELF_VALUES_DEPTH_OFFSET + math.log2(background_size)
     for metric_class, max_depth in _MAX_DEPTH_FOR_PATH_DEPENDENT_HIGH_WOODELF.items():
         if isinstance(metric, metric_class):

@@ -300,15 +300,15 @@ def test_fsii_fbii_and_stii_match_the_ones_rebuilt_from_the_mobius_coefficients(
 
 
 def test_hybrid_woodelf_measures_depth_as_the_longest_decision_pattern(monkeypatch, testset, xgb_model_depth_22):
-    # max_depth is 22, the longest decision pattern is 21. Sparse WOODELF takes over above 11 + log2(m): 21.55 for
-    # m = 1,500 (WoodelfHD by the pattern, sparse WOODELF by the max depth) and 20.97 for m = 1,000 (sparse by both).
+    # max_depth is 22, the longest decision pattern is 21. Sparse WOODELF takes over above 9 + log2(m): 21.55 for
+    # m = 6,000 (WoodelfHD by the pattern, sparse WOODELF by the max depth) and 18.97 for m = 1,000 (sparse by both).
     calls = []
     monkeypatch.setattr(woodelf_sparse_module, "woodelf_sparse", lambda *args, **kwargs: calls.append("sparse"))
     monkeypatch.setattr(woodelf_sparse_module, "woodelf_for_high_depth", lambda *args, **kwargs: calls.append("hd"))
     model = load_decision_tree_ensemble_model(xgb_model_depth_22, list(testset.columns))
-    background_1500 = pd.concat([testset, testset.iloc[:500]], ignore_index=True)
-    background_1500_dict = {feature: background_1500[feature].to_numpy() for feature in background_1500.columns}
+    background_6000 = pd.concat([testset] * 6, ignore_index=True)
+    background_6000_dict = {feature: background_6000[feature].to_numpy() for feature in background_6000.columns}
 
-    for background in [background_1500, background_1500_dict, testset]:
+    for background in [background_6000, background_6000_dict, testset]:
         hybrid_woodelf(model, testset, background, ShapleyValues(), model_was_loaded=True, verbose=False)
     assert calls == ["hd", "hd", "sparse"]
