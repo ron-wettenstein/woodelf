@@ -30,6 +30,17 @@ def secondary_diagonal_popcounts(depth: int) -> np.ndarray:
     return safe_bitwise_count(np.arange(2 ** depth))
 
 
+def superset_sums_matrix(num_bits: int) -> np.ndarray:
+    """
+    The 0/1 matrix U of the superset sums over the patterns of num_bits bits: U[i, j] = 1 when the set bits of j include
+    those of i. So (U @ x)[i] is the sum of x over the supersets of i, and (U.T @ x)[i] is its sum over the subsets of i.
+    """
+    u = np.ones((1, 1), dtype=np.float32)
+    for _ in range(num_bits):
+        u = np.kron(u, np.array([[1, 1], [0, 1]], dtype=np.float32))
+    return u
+
+
 def _values_diagonals(depth: int, v_plus: Callable, v_minus: Callable) -> Tuple[np.ndarray, np.ndarray]:
     """
     The secondary diagonals of M+ and M-. v_plus(p, q) and v_minus(p, q) are the values of a positive literal and of a
@@ -102,6 +113,10 @@ class HighDepthWoodelfV2PathToSVectors(WoodelfPathToSVectors):
     # The ratios are the benchmarked crossovers: a pair takes 3 lookups per consumer in the direct way, a feature only 1
     FULL_S_VECTOR_CONSUMERS_RATIO = 1.0
     FULL_PAIR_S_VECTOR_CONSUMERS_RATIO = 0.5
+    # On paths of up to MATRIX_PRODUCTS_MAX_DEPTH features (CPU only) the StrassenLike multiplication sums over the
+    # supersets and the subsets with matrix products instead of one pass per bit: on such short vectors the 2 * depth
+    # passes cost more than four small matrix products. Benchmarked: 2-4x faster per leaf for 4 to 12 features, slower from 13
+    MATRIX_PRODUCTS_MAX_DEPTH = 12
 
     def __init__(self, metric: CubeMetric, max_depth: int, GPU: bool = False):
         super().__init__(metric, max_depth, GPU)
@@ -124,6 +139,8 @@ class HighDepthWoodelfV2PathToSVectors(WoodelfPathToSVectors):
         start_time = time.time()
         self.diagonals = {}
         self._build_diagonals()
+        # superset_sums_matrices[b] is the superset sums matrix of b bits, used for each half of the bits of a short path
+        self.superset_sums_matrices = [superset_sums_matrix(b) for b in range((self.MATRIX_PRODUCTS_MAX_DEPTH + 1) // 2 + 1)]
         self.matrices_init_time = time.time() - start_time
 
     @staticmethod
@@ -163,20 +180,31 @@ class HighDepthWoodelfV2PathToSVectors(WoodelfPathToSVectors):
         all computed with the StrassenLike multiplication and multiplied by the leaf weight w.
         """
         self.s_computation_calls += 1
-        self.total_f_sizes += np.sum(f != 0)
+        self.total_f_sizes += self.xp.count_nonzero(f)
         start_time = time.time()
 
-        start_time_f_prepare = time.time()
-        f = self._prepare_f(depth, f, self.GPU)
-        self.f_prepare_time += time.time() - start_time_f_prepare
+        if depth <= self.MATRIX_PRODUCTS_MAX_DEPTH and not self.GPU:
+            # Short path: the sums of the passes below, as matrix products. A vector over the 2^depth patterns is viewed
+            # as a (high bits, low bits) matrix X. Its superset sums over all the bits are U_high @ X @ U_low.T (the
+            # superset sums over the high bits, then over the low bits), and its subset sums are U_high.T @ X @ U_low
+            u_high, u_low = self.superset_sums_matrices[depth - depth // 2], self.superset_sums_matrices[depth // 2]
+            start_time_f_prepare = time.time()
+            f = (u_high @ f.reshape(len(u_high), len(u_low)) @ u_low.T).reshape(-1)
+            self.f_prepare_time += time.time() - start_time_f_prepare
+            s_matrix = self.diagonals[depth] * f[::-1] # reversed as this is not the (0,0)-(1,1)-..-(n,n) diagonal but the (0,n)-(1,n-1)-..-(n,0) diagonal
+            s_matrix = (u_high.T @ s_matrix.reshape(-1, len(u_high), len(u_low)) @ u_low).reshape(-1, 2 ** depth)
+        else:
+            start_time_f_prepare = time.time()
+            f = self._prepare_f(depth, f, self.GPU)
+            self.f_prepare_time += time.time() - start_time_f_prepare
 
-        # Row k of s_matrix is the k-th shared s vector. The diagonals are a C-contiguous (rows, 2^depth) array, so is
-        # the product: the reshapes below must be views, a reshape that copies would silently lose the in-place updates
-        s_matrix = self.diagonals[depth] * f[::-1] # reversed as this is not the (0,0)-(1,1)-..-(n,n) diagonal but the (0,n)-(1,n-1)-..-(n,0) diagonal
-        num_rows = s_matrix.shape[0]
-        for d in range(0, depth, 1):
-            v = s_matrix.reshape(num_rows, -1, 2, 2 ** d) # view only: split each index into (higher bits, bit d, lower bits)
-            v[:, :, 1] += v[:, :, 0] # elements with bit d = 1 get the element with bit d = 0 added to them
+            # Row k of s_matrix is the k-th shared s vector. The diagonals are a C-contiguous (rows, 2^depth) array, so is
+            # the product: the reshapes below must be views, a reshape that copies would silently lose the in-place updates
+            s_matrix = self.diagonals[depth] * f[::-1] # reversed as this is not the (0,0)-(1,1)-..-(n,n) diagonal but the (0,n)-(1,n-1)-..-(n,0) diagonal
+            num_rows = s_matrix.shape[0]
+            for d in range(0, depth, 1):
+                v = s_matrix.reshape(num_rows, -1, 2, 2 ** d) # view only: split each index into (higher bits, bit d, lower bits)
+                v[:, :, 1] += v[:, :, 0] # elements with bit d = 1 get the element with bit d = 0 added to them
 
         s_matrix *= w
 
