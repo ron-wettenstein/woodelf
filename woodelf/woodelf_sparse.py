@@ -248,18 +248,13 @@ def hybrid_woodelf(
     if not model_was_loaded:
         model = load_decision_tree_ensemble_model(model, list(consumer_data.keys()))
 
-    effective_depth = min(model.max_depth, len(consumer_data.keys()))
     is_background = background_data is not None
     background_size = None
     if is_background:
         background_size = len(background_data) if isinstance(background_data, pd.DataFrame) else len(next(iter(background_data.values())))
 
-    use_sparse = use_sparse_approach(effective_depth, metric, is_background, background_size)
-    if use_sparse:
-        # min(max_depth, features) only bounds the longest decision pattern, which is what WoodelfHD's cost depends on
-        # (a feature that repeats along a path shares one bit of the pattern). Compute it before choosing sparse WOODELF.
-        longest_decision_pattern = max(get_max_unique_features_in_path(tree) for tree in model.trees)
-        use_sparse = use_sparse_approach(longest_decision_pattern, metric, is_background, background_size)
+    longest_decision_pattern = max(get_max_unique_features_in_path(tree) for tree in model.trees)
+    use_sparse = use_sparse_approach(longest_decision_pattern, metric, is_background, background_size)
 
     if use_sparse:
         return woodelf_sparse(
