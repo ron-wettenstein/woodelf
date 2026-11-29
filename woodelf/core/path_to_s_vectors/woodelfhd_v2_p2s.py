@@ -11,7 +11,7 @@ from woodelf.core.cube_metric import CubeMetric, ShapleyValues, BanzhafValues, S
     BanzhafInteractionValues, CardinalityInteractionIndicesMetric, nCk
 from woodelf.core.decision_patterns import get_value_keys_and_decision_pattern_bits
 from woodelf.core.path_to_s_vectors.base_p2s import WoodelfPathToSVectors, compute_f_from_patterns
-from woodelf.core.utils import safe_bitwise_count
+from woodelf.core.utils import safe_bitwise_count, add_at_patterns
 
 try:
     import cupy as cp
@@ -292,11 +292,10 @@ class HighDepthWoodelfV2PathToSVectors(WoodelfPathToSVectors):
                     # then indexed once for both leaves, not once per leaf
                     s_vector_pairs = s_vector.reshape(-1, 2) # view only
                     s_vector_pairs += neighbor_s_vector.reshape(-1, 2)[:, ::-1]
-                feature_values = s_vector[consumer_patterns] # a new array (not the reused s_vector), so it can be stored as is
                 if key in values:
-                    values[key] += feature_values
+                    add_at_patterns(values[key], s_vector, consumer_patterns)
                 else:
-                    values[key] = feature_values
+                    values[key] = s_vector[consumer_patterns] # a new array (not the reused s_vector), so it can be stored as is
         else:
             # Few consumers: compute every s vector only at the consumer patterns
             first_values = combined_s_vectors[0][consumer_patterns]
@@ -723,11 +722,10 @@ class HighDepthWoodelfV2CardinalityInteractionIndicesPathToSVectors(HighDepthWoo
                 for members, s_vector in zip(subsets.As, subsets.s_vectors()):
                     key = tuple(sorted(features_in_path[member] for member in members))
                     # Indexing one s vector at a time: twice as fast as indexing the whole batch (s_vectors[:, consumer_patterns])
-                    feature_values = s_vector[consumer_patterns]
                     if key in values:
-                        values[key] += feature_values
+                        add_at_patterns(values[key], s_vector, consumer_patterns)
                     else:
-                        values[key] = feature_values
+                        values[key] = s_vector[consumer_patterns]
 
         self.consumer_values_time += time.time() - start_time
 

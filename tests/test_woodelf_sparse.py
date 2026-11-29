@@ -168,6 +168,19 @@ def test_mn_background_neighbor_leaf_trick_consistency(trainset, testset, xgb_mo
         )
 
 
+@pytest.mark.parametrize("path_dependent", [True, False], ids=["Path Dependent", "Background"])
+def test_consumers_chunks_do_not_change_the_values(trainset, testset, xgb_model, monkeypatch, path_dependent):
+    # With more than CONSUMERS_CHUNK_SIZE consumers, the values of a leaf are added a chunk of consumers at a time
+    # (see add_at_patterns). The 1,000 test rows fit in one chunk, so the second run forces chunks of 100
+    trainset = trainset if not path_dependent else None
+    values = woodelf_sparse(xgb_model, testset, trainset, ShapleyValues())
+    monkeypatch.setattr("woodelf.core.utils.CONSUMERS_CHUNK_SIZE", 100)
+    chunked_values = woodelf_sparse(xgb_model, testset, trainset, ShapleyValues())
+    assert values.keys() == chunked_values.keys()
+    for feature in values:
+        np.testing.assert_array_equal(chunked_values[feature], values[feature])
+
+
 def test_single_leaf_tree(testset):
 
     leaf = DecisionTreeNode(feature_name=None, value=5, right=None, left=None, index=0, cover=1)

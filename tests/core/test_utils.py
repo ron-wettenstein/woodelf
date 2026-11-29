@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from woodelf.core.utils import safe_bitwise_count, bitwise_count_fallback, get_numpy_data, \
-    consumer_and_background_to_dict
+    consumer_and_background_to_dict, add_at_patterns
 
 
 def _python_bitwise_count(x: np.ndarray) -> np.ndarray:
@@ -25,6 +25,22 @@ def test_bitwise_count_fallback_matches_numpy(dtype):
     np.testing.assert_array_equal(safe_bitwise_count(x), expected)
     if hasattr(np, "bitwise_count"): # numpy >= 2
         np.testing.assert_array_equal(np.bitwise_count(x), expected)
+
+
+@pytest.mark.parametrize("num_consumers", [0, 1, 99, 100, 101, 250, 1000])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_add_at_patterns(monkeypatch, num_consumers, dtype):
+    # More than CONSUMERS_CHUNK_SIZE consumers are added a chunk at a time, with the same result as in one piece
+    monkeypatch.setattr("woodelf.core.utils.CONSUMERS_CHUNK_SIZE", 100)
+    rng = np.random.default_rng(0)
+    s_vector = rng.random(2 ** 6).astype(dtype)
+    patterns = rng.integers(0, 2 ** 6, size=num_consumers)
+    values = rng.random(num_consumers).astype(dtype)
+    expected = values + s_vector[patterns]
+
+    assert add_at_patterns(values, s_vector, patterns) is None # values is updated in place
+    assert values.dtype == dtype
+    np.testing.assert_array_equal(values, expected)
 
 
 def _mixed_dtypes_data() -> pd.DataFrame:

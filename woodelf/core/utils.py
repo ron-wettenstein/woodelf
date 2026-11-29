@@ -56,6 +56,24 @@ def bitwise_count_fallback(x: np.ndarray) -> np.ndarray:
     return counts
 
 
+# add_at_patterns reads the consumers in chunks of CONSUMERS_CHUNK_SIZE, so the arrays of a chunk stay in the cache. Benchmarked
+CONSUMERS_CHUNK_SIZE = 2 ** 14
+
+
+def add_at_patterns(values: np.ndarray, s_vector: np.ndarray, patterns: np.ndarray) -> None:
+    """
+    values += s_vector[patterns], in place. With more than CONSUMERS_CHUNK_SIZE consumers it is done in chunks of
+    CONSUMERS_CHUNK_SIZE consumers: s_vector[patterns] is a new array, and a large one costs more to allocate (for every
+    feature of every leaf) and to read back for the addition than the indexing itself. The array of a chunk is small
+    and stays in the cache. CuPy arrays are added at once.
+    """
+    if len(patterns) <= CONSUMERS_CHUNK_SIZE or not isinstance(values, np.ndarray):
+        values += s_vector[patterns]
+        return
+    for start in range(0, len(patterns), CONSUMERS_CHUNK_SIZE):
+        values[start:start + CONSUMERS_CHUNK_SIZE] += s_vector[patterns[start:start + CONSUMERS_CHUNK_SIZE]]
+
+
 def get_unique_features_in_path(path: List[DecisionTreeNode]):
     unique_features_in_path = []
     for n in path:
