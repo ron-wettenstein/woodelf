@@ -23,6 +23,9 @@ class MNBackgroundCIIPathToSVectors(PathToSVectors):
     """
 
     BATCH_SIZE = 1_000_000
+    # The subsets are computed in batches of about SUBSETS_BATCH_ELEMENTS values (subsets * valid pairs), small enough for
+    # the work arrays of a batch to stay in the cache. Benchmarked
+    SUBSETS_BATCH_ELEMENTS = 2 ** 16
 
     def __init__(self, metric: CardinalityInteractionIndicesMetric, max_depth: int, GPU: bool = False):
         assert isinstance(metric, CardinalityInteractionIndicesMetric), (
@@ -103,25 +106,31 @@ class MNBackgroundCIIPathToSVectors(PathToSVectors):
         Returns shape (n_subsets, batch), one s-vector row per reported subset of the path features
         (rows ordered as self._all_subsets(D)).
 
-        Per subset only (batch,) and (U_b,) vectors are computed: S is covered when the background differs from the
-        consumer on all of S, and in a pair that covers S the bits of S that are positive literals are those where the
-        consumer is 1, so a = |S ∩ positive literals| is a function of the consumer alone. The table lookups and the
-        multiplication by base are done once per order, for every a.
+        Only the valid pairs are computed: on deep paths only a few percent of the (consumer, background) pairs are valid,
+        so everything is a (pairs,) vector over the valid pairs, and a batch of subsets is a (subsets, pairs) array. S is
+        covered when the background differs from the consumer on all of S, and in a pair that covers S the bits of S that
+        are positive literals are those where the consumer is 1. The table lookups and the multiplication by base are
+        done once per order, for every a.
         """
-        diff     = consumer_batch[:, None] ^ unique_b[None, :]       # (batch, U_b)
-        positive = consumer_batch[:, None] & diff                     # s_plus bits per pair
-
         # Only pairs where every bit is covered by at least one side going right.
         # Pairs with a "both-diverge" bit (pc_k=0, pb_k=0) have no WDNF rule and contribute 0.
         valid = (consumer_batch[:, None] | unique_b[None, :]) == ((1 << D) - 1)  # (batch, U_b)
+        # valid_consumers[i] and valid_backgrounds[i] are the positions (in the batch and in unique_b) of the consumer and
+        # the background of the i-th valid pair, pair_consumers[i] and pair_backgrounds[i] are their patterns
+        valid_consumers, valid_backgrounds = np.divmod(np.flatnonzero(valid), len(unique_b))  # (pairs,) each
+        pair_consumers, pair_backgrounds = consumer_batch[valid_consumers], unique_b[valid_backgrounds]
 
-        p = safe_bitwise_count(positive)                                # (batch, U_b)
-        n = safe_bitwise_count(unique_b[None, :] & diff)                # (batch, U_b)
+        # In a valid pair the positive literals are the zero bits of the background and the negative literals are the
+        # zero bits of the consumer
+        p = D - safe_bitwise_count(pair_backgrounds).astype(np.intp)  # (pairs,)
+        n = D - safe_bitwise_count(pair_consumers).astype(np.intp)    # (pairs,)
 
-        base = b_freqs * valid                                        # (batch, U_b)
+        base = b_freqs[valid_backgrounds]                             # (pairs,)
         # The position of [p, n] in a flattened (max_depth + 1, max_depth + 1) table, computed once for all the tables
-        pn = p.astype(np.intp) * (self.max_depth + 1) + n             # (batch, U_b)
-        consumers = np.arange(len(consumer_batch))
+        pn = p * (self.max_depth + 1) + n                             # (pairs,)
+        pairs = np.arange(len(pn))
+        batch_size = len(consumer_batch)
+        subsets_batch_size = max(1, self.SUBSETS_BATCH_ELEMENTS // max(len(pn), 1))
 
         s = np.empty((self._num_subsets(D), len(consumer_batch)), dtype=np.float64)
         # !!! The code below is equivalent to the code commented out here, but much faster !!!
@@ -134,16 +143,24 @@ class MNBackgroundCIIPathToSVectors(PathToSVectors):
         #     s[s_index] = (self.contribution_tables[len(subset)][a, p, n] * base * covered).sum(axis=1)
         for k, block_start, n_subsets in self._order_row_blocks(D):
             # contributions[a] = tables[k][a, p, n] * base, for every number a of S's bits that are positive literals
-            contributions = np.stack([self.contribution_tables[k][a].ravel()[pn] * base for a in range(k + 1)])  # (k + 1, batch, U_b)
+            contributions = np.stack([self.contribution_tables[k][a].ravel()[pn] * base for a in range(k + 1)])  # (k + 1, pairs)
             # The bits of every subset (row d of bits_matrix is bit D-1-d), in the dtype of the patterns
             subset_masks = (1 << (D - 1 - self._subsets(D, k))).sum(axis=1).astype(consumer_batch.dtype)
-            for s_index, subset_mask in enumerate(subset_masks, start=block_start):
-                consumer_bits = consumer_batch & subset_mask                  # (batch,), the consumer's bits of S
+            for start in range(0, n_subsets, subsets_batch_size):
+                masks = subset_masks[start:start + subsets_batch_size, None]  # (subsets, 1), a batch of subsets
+                consumer_bits = pair_consumers & masks                        # (subsets, pairs), the consumer's bits of S
                 # S is fully inside the cube when the background's bits of S are the complement of the consumer's
-                covered = (unique_b & subset_mask)[None, :] == (consumer_bits ^ subset_mask)[:, None]  # (batch, U_b)
+                covered = (pair_backgrounds & masks) == (consumer_bits ^ masks)  # (subsets, pairs)
                 # In a pair that covers S, the bits of S that are positive literals are those where the consumer is 1
-                a = safe_bitwise_count(consumer_bits)                         # (batch,), |S ∩ positive literals|
-                s[s_index] = (contributions[a, consumers] * covered).sum(axis=1)
+                a = safe_bitwise_count(consumer_bits)                         # (subsets, pairs), |S ∩ positive literals|
+                values = contributions[a, pairs] * covered                    # (subsets, pairs)
+                # The sum over the valid pairs of every consumer: (subset, consumer) is at subset * batch_size + consumer
+                # of the flattened rows of the batch
+                positions = np.arange(len(masks))[:, None] * batch_size + valid_consumers  # (subsets, pairs)
+                rows = slice(block_start + start, block_start + start + len(masks))
+                s[rows] = np.bincount(
+                    positions.ravel(), weights=values.ravel(), minlength=len(masks) * batch_size
+                ).reshape(len(masks), batch_size)
         return s * w
 
     def get_background_s_matrix(

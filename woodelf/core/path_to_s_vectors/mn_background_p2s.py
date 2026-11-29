@@ -4,7 +4,7 @@ import numpy as np
 
 from woodelf.core.cube_metric import CubeMetric
 from woodelf.core.path_to_s_vectors.base_p2s import PathToSVectors
-from woodelf.core.utils import bits_matrix, safe_bitwise_count
+from woodelf.core.utils import bits_matrix, neg_bits_matrix, safe_bitwise_count
 
 
 class MNBackgroundPathToSVectors(PathToSVectors):
@@ -242,3 +242,46 @@ class MNBackgroundMatrixMultiplicationFasterPathToSVectors(MNBackgroundMatrixMul
         BNW = weighted_b_bits @ neg_contributions.T                    # (D, batch)
         total_pos = pos_contributions @ b_freqs                        # (batch,)
         return (BNW + c_bits * (total_pos - BPW - BNW)) * w           # (D, batch)
+
+
+class MNBackgroundValidPairsPathToSVectors(MNBackgroundMatrixMultiplicationFasterPathToSVectors):
+    """
+    MNBackgroundPathToSVectors computed on the valid pairs only. A (consumer, background) pair is valid when every bit
+    is 1 in the consumer or in the background, and on deep paths only a few percent of the pairs are. The other classes
+    still compute (batch, U_b) arrays over all the pairs, this class computes (pairs,) and (D, pairs) arrays over the
+    valid pairs. When many of the pairs are valid, the matrix multiplications of the parent class are faster and it is used.
+    """
+    # With more valid pairs than MAX_VALID_PAIRS_RATIO of all the pairs, use the parent class. Benchmarked
+    MAX_VALID_PAIRS_RATIO = 1 / 32
+
+    def _compute_s_batch(
+        self, consumer_batch: np.ndarray, unique_b: np.ndarray,
+        b_freqs: np.ndarray, D: int, w: float
+    ) -> np.ndarray:
+        valid = (consumer_batch[:, None] | unique_b[None, :]) == ((1 << D) - 1)  # (batch, U_b)
+        valid_pairs = np.flatnonzero(valid)                                      # (pairs,), positions in the flattened valid
+        if len(valid_pairs) > self.MAX_VALID_PAIRS_RATIO * valid.size:
+            return super()._compute_s_batch(consumer_batch, unique_b, b_freqs, D, w)
+        # The positions of the consumer (in the batch) and of the background (in unique_b) of every valid pair
+        valid_consumers, valid_backgrounds = np.divmod(valid_pairs, len(unique_b))  # (pairs,) each
+
+        # As in the parent class: p = D - popcount(b) and n = D - popcount(c) in a valid pair, and one key for both tables
+        p_keys = (D - safe_bitwise_count(unique_b).astype(np.intp)) * self.key_stride   # (U_b,)
+        n_keys = D - safe_bitwise_count(consumer_batch).astype(np.intp)                 # (batch,)
+        key = p_keys[valid_backgrounds] + n_keys[valid_consumers]                       # (pairs,)
+        pair_freqs = b_freqs[valid_backgrounds]                                         # (pairs,)
+        pos_weighted = self.pos_contributions_by_key[key] * pair_freqs                  # (pairs,)
+        neg_weighted = self.neg_contributions_by_key[key] * pair_freqs                  # (pairs,)
+
+        # In a valid pair the positive literals are the zero bits of the background and the negative literals are the
+        # zero bits of the consumer, so feature d of the pair gets pos_weighted or neg_weighted accordingly
+        pos_bits = neg_bits_matrix(unique_b, D)[:, valid_backgrounds]                   # (D, pairs)
+        neg_bits = neg_bits_matrix(consumer_batch, D)[:, valid_consumers]               # (D, pairs)
+        pair_values = pos_bits * pos_weighted + neg_bits * neg_weighted                 # (D, pairs)
+
+        # The sum over the valid pairs of every consumer: (feature d, consumer) is at d * batch_size + consumer of the
+        # flattened (D, batch) s matrix
+        batch_size = len(consumer_batch)
+        positions = np.arange(D)[:, None] * batch_size + valid_consumers                # (D, pairs)
+        s = np.bincount(positions.ravel(), weights=pair_values.ravel(), minlength=D * batch_size)
+        return s.reshape(D, batch_size) * w                                             # (D, batch)
