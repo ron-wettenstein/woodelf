@@ -1,28 +1,31 @@
 import numpy as np
+import shap
 import sklearn
 
-from shared_fixtures_and_utils import trainset, testset, hist_gradient_boosting_model, california_trainset, \
+from shared_fixtures_and_utils import trainset, testset, hist_gradient_boosting_model, \
     california_hist_gradient_boosting_model
 from woodelf.pdp import woodelf_fast_pdp, build_points_for_pdp, woodelf_pdp_joint
 
-FIXTURES = [testset, trainset, hist_gradient_boosting_model, california_trainset, california_hist_gradient_boosting_model]
+FIXTURES = [testset, trainset, hist_gradient_boosting_model, california_hist_gradient_boosting_model]
 
 TOLERANCE = 0.00001
 
-def test_woodelf_pdp_vs_sklearn(california_trainset, california_hist_gradient_boosting_model):
-    points_df = build_points_for_pdp(california_hist_gradient_boosting_model, california_trainset, k=5)
+def test_woodelf_pdp_vs_sklearn(california_hist_gradient_boosting_model):
+    X, y = shap.datasets.california(n_points=1100)
+    X_train = X.head(1000) # the rows california_hist_gradient_boosting_model was trained on
+    points_df = build_points_for_pdp(california_hist_gradient_boosting_model, X_train, k=5)
     pdp_woodelf_fast_values = woodelf_fast_pdp(
-        california_hist_gradient_boosting_model, consumer_data=points_df, background_data=california_trainset,
+        california_hist_gradient_boosting_model, consumer_data=points_df, background_data=X_train,
         GPU=False, model_was_loaded = False, centered = False, use_woodelfhd=False
     )
     pdp_woodelfhd_values = woodelf_fast_pdp(
-        california_hist_gradient_boosting_model, consumer_data=points_df, background_data=california_trainset,
+        california_hist_gradient_boosting_model, consumer_data=points_df, background_data=X_train,
         GPU=False, model_was_loaded=False, centered=False, use_woodelfhd=True
     )
 
-    for f in california_trainset.columns:
+    for f in X_train.columns:
         pdp_result_sklean = sklearn.inspection.partial_dependence(
-            estimator=california_hist_gradient_boosting_model, X=california_trainset, features=[f], feature_names=[f],
+            estimator=california_hist_gradient_boosting_model, X=X_train, features=[f], feature_names=[f],
             custom_values={f: points_df[f]},
             method='brute', kind='average'
         )

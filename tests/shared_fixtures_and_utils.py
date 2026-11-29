@@ -4,7 +4,6 @@ import joblib
 import pandas as pd
 import numpy as np
 import pytest
-import shap
 from sklearn.ensemble import HistGradientBoostingRegressor
 import xgboost as xgb
 
@@ -79,22 +78,9 @@ def xgb_model_100_trees() -> xgb.Booster:
 def hist_gradient_boosting_model() -> HistGradientBoostingRegressor:
     return joblib.load(os.path.join(RESOURCES_PATH, "hgb_model.joblib"))
 
-def load_california_housing():
-    # 1000 train rows and 100 test rows of the California housing dataset, which has only 8 features
-    X, y = shap.datasets.california(n_points=1100)
-    return X.head(1000), X.tail(100), y[:1000]
-
-@pytest.fixture
-def california_trainset() -> pd.DataFrame:
-    return load_california_housing()[0]
-
-@pytest.fixture
-def california_testset() -> pd.DataFrame:
-    return load_california_housing()[1]
-
 @pytest.fixture
 def california_hist_gradient_boosting_model() -> HistGradientBoostingRegressor:
-    # Trained with CALIFORNIA_HGB_PARAMS on the california_trainset rows and labels (see load_california_housing)
+    # Trained with CALIFORNIA_HGB_PARAMS on the first 1000 rows of shap.datasets.california(n_points=1100)
     return joblib.load(os.path.join(RESOURCES_PATH, "california_hgb_model.joblib"))
 
 @pytest.fixture
