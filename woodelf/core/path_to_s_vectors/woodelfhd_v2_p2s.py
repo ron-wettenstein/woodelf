@@ -139,6 +139,12 @@ class HighDepthWoodelfV2PathToSVectors(WoodelfPathToSVectors):
         start_time = time.time()
         self.diagonals = {}
         self._build_diagonals()
+        # cleared_bit_patterns[depth][i, c] = c^-i: the pattern c with the bit of the i-th feature of the path set to 0.
+        # Built for the short paths of values (not interaction values) on CPU, see _add_consumer_values
+        self.cleared_bit_patterns = {}
+        if not metric.INTERACTION_VALUE and not GPU:
+            for depth in range(1, min(max_depth, self.MATRIX_PRODUCTS_MAX_DEPTH) + 1):
+                self.cleared_bit_patterns[depth] = np.arange(2 ** depth) & ~(1 << np.arange(depth - 1, -1, -1))[:, None]
         # superset_sums_matrices[b] is the superset sums matrix of b bits, used for each half of the bits of a short path
         self.superset_sums_matrices = [superset_sums_matrix(b) for b in range((self.MATRIX_PRODUCTS_MAX_DEPTH + 1) // 2 + 1)]
         self.matrices_init_time = time.time() - start_time
@@ -307,7 +313,25 @@ class HighDepthWoodelfV2PathToSVectors(WoodelfPathToSVectors):
             )
         start_time = time.time()
 
-        if self._uses_full_s_vectors(len(consumer_patterns), depth):
+        if self._uses_full_s_vectors(len(consumer_patterns), depth) and depth in self.cleared_bit_patterns:
+            # Many consumers and a short path (values only): the s vectors of all the features at once, with one
+            # indexing operation instead of one broadcast addition per feature. Row i is s_i[c] = s+[c] + s_R[c^-i]
+            s_plus, s_r = combined_s_vectors
+            s_vectors = s_plus + s_r[self.cleared_bit_patterns[depth]] # (D, 2^D)
+            if neighbor_combined_s_vectors is not None:
+                neighbor_s_plus, neighbor_s_r = neighbor_combined_s_vectors
+                neighbor_s_vectors = neighbor_s_plus + neighbor_s_r[self.cleared_bit_patterns[depth]]
+                # The neighbor's decision patterns flip the last bit: its s vectors are added with the two elements of
+                # every pair (2k, 2k+1) swapped, as in the loop of the long paths below
+                s_vectors_pairs = s_vectors.reshape(depth, -1, 2) # view only
+                s_vectors_pairs += neighbor_s_vectors.reshape(depth, -1, 2)[:, :, ::-1]
+            for key, s_vector in zip(features_in_path, s_vectors):
+                feature_values = s_vector[consumer_patterns] # a new array (not a row of s_vectors), so it can be stored as is
+                if key in values:
+                    values[key] += feature_values
+                else:
+                    values[key] = feature_values
+        elif self._uses_full_s_vectors(len(consumer_patterns), depth):
             # Many consumers: build every s vector over all the 2^D patterns (reusing one array) and index it once
             s_vector = self.xp.empty(2 ** depth, dtype=combined_s_vectors[0].dtype)
             neighbor_s_vector = None if neighbor_combined_s_vectors is None else self.xp.empty_like(s_vector)
