@@ -10,7 +10,6 @@ from sklearn.ensemble import (
     ExtraTreesRegressor, ExtraTreesClassifier, GradientBoostingClassifier, HistGradientBoostingClassifier, IsolationForest
 )
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
-from threadpoolctl import threadpool_limits
 
 from woodelf.core.cube_metric import ShapleyValues, ShapleyInteractionValues
 from woodelf.simple_woodelf import calculate_background_metric, calculate_path_dependent_metric
@@ -84,9 +83,7 @@ def test_woodelf_against_shap_on_sklearn_regressor_model(model_type, params):
     y_train = y[:100]
     X_test = X.tail(10)
     model = model_type(**params)
-    # HistGradientBoosting has no n_jobs hyperparameter, so its OpenMP threads are limited to one instead
-    with threadpool_limits(limits=1, user_api="openmp"):
-        model.fit(X_train, y_train)
+    model.fit(X_train, y_train)
 
     # background shap
     explainer = shap.TreeExplainer(model, X_test, model_output="raw")
@@ -132,9 +129,7 @@ def test_woodelf_high_depths_against_shap_on_sklearn_classifier_model(model_type
     # Toy binary classification task
     X, y = make_classification(n_samples=100, n_features=12, n_informative=6, n_redundant=2, n_classes=2, class_sep=1.0, random_state=42)
     model = model_type(**params)
-    # HistGradientBoosting has no n_jobs hyperparameter, so its OpenMP threads are limited to one instead
-    with threadpool_limits(limits=1, user_api="openmp"):
-        model.fit(X, y)
+    model.fit(X, y)
 
     features = [f"x{i}" for i in range(X.shape[1])]
     X = pd.DataFrame(X, columns=features)

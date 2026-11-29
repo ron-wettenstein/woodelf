@@ -3,7 +3,6 @@ import pytest
 import shap
 import xgboost as xgb
 from sklearn.ensemble import HistGradientBoostingRegressor, GradientBoostingRegressor, RandomForestRegressor
-from threadpoolctl import threadpool_limits
 
 from woodelf.core.cube_metric import (
     BanzhafValues, BanzhafInteractionValues, ShapleyInteractionValues, ShapleyValues, CubeMetric,
@@ -142,9 +141,7 @@ def test_background_shap_direct_computation_sklearn(model_type, params):
     y_train = y[:100]
     X_test = X.tail(5)
     model = model_type(**params)
-    # HistGradientBoosting has no n_jobs hyperparameter, so its OpenMP threads are limited to one instead
-    with threadpool_limits(limits=1, user_api="openmp"):
-        model.fit(X_train, y_train)
+    model.fit(X_train, y_train)
     woodelf_values = calculate_background_metric(
         model, consumer_data=X_test, background_data=X_train,metric=ShapleyValues()
     )

@@ -14,7 +14,6 @@ from sklearn.ensemble import (
     ExtraTreesClassifier
 )
 from sklearn.tree import DecisionTreeRegressor, DecisionTreeClassifier
-from threadpoolctl import threadpool_limits
 
 from woodelf.core.trees.custom_parsing import load_sklearn_single_decision_tree_model
 from woodelf.core.trees.decision_trees_ensemble import DecisionTreesEnsemble
@@ -96,9 +95,7 @@ class ParseModelsTestsBase(ABC):
     def test_load_and_predict_sklearn_regressor_model(self, model_type, params, base_score_func):
         X, y = shap.datasets.california(n_points=10000)
         model = model_type(**params)
-        # HistGradientBoosting has no n_jobs hyperparameter, so its OpenMP threads are limited to one instead
-        with threadpool_limits(limits=1, user_api="openmp"):
-            model.fit(X, y)
+        model.fit(X, y)
         tree_ensemble = self.parse(model=model, features=list(X.columns))
         assert_predictions_equal(
             original_pred=model.predict(X),
@@ -213,9 +210,7 @@ class ParseModelsTestsBase(ABC):
             n_samples=5000, n_features=12, n_informative=6, n_redundant=2, n_classes=2, class_sep=1.0, random_state=42,
         )
         model = model_type(**params)
-        # HistGradientBoosting has no n_jobs hyperparameter, so its OpenMP threads are limited to one instead
-        with threadpool_limits(limits=1, user_api="openmp"):
-            model.fit(X, y)
+        model.fit(X, y)
 
         # If your loader expects feature names, provide some.
         features = [f"x{i}" for i in range(X.shape[1])]
