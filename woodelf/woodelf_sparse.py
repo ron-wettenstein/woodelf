@@ -41,13 +41,16 @@ _SUPPORTED_SPARSE_BACKGROUND_METRICS = (ShapleyValues, BanzhafValues, Cardinalit
 _SUPPORTED_SPARSE_PATH_DEPENDENT_METRICS = (ShapleyValues, BanzhafValues, ShapleyInteractionValues)
 
 
-def use_sparse_approach(depth, metric, is_background, background_size=None):
+def use_sparse_approach(depth, metric, is_background, background_size=None, GPU=False):
     """
     True when sparse WOODELF is expected to be faster than WoodelfHD on trees whose decision patterns are at most
     depth long. In background mode it also depends on the number of background rows: sparse WOODELF pays for every
     pair of distinct consumer and background patterns in a leaf, WoodelfHD pays O(D * 2^D) whatever their number is.
     The thresholds and the measurements behind them are explained in docs/woodelf_hybrid_thresholds_29_11_2026.html.
+    Always False on GPU: sparse WOODELF does not support GPU yet.
     """
+    if GPU:
+        return False
     if is_background:
         assert background_size is not None, "use_sparse_approach needs the background size in background mode"
         if not isinstance(metric, _SUPPORTED_SPARSE_BACKGROUND_METRICS):
@@ -168,6 +171,9 @@ def woodelf_sparse(
     are computed through their order 2 CII equivalent, followed by mirroring.
     Path-dependent mode (background_data is None): LTSRecursivePathToSVectors.
     """
+    if GPU and background_data is not None:
+        raise NotImplementedError("Sparse WOODELF does not support GPU with background data yet. Pass GPU=False, or "
+                                  "use woodelf_for_high_depth on GPU.")
     if not model_was_loaded:
         model = load_decision_tree_ensemble_model(model, list(consumer_data.keys()))
 
@@ -254,7 +260,7 @@ def hybrid_woodelf(
         background_size = len(background_data) if isinstance(background_data, pd.DataFrame) else len(next(iter(background_data.values())))
 
     longest_decision_pattern = max(get_max_unique_features_in_path(tree) for tree in model.trees)
-    use_sparse = use_sparse_approach(longest_decision_pattern, metric, is_background, background_size)
+    use_sparse = use_sparse_approach(longest_decision_pattern, metric, is_background, background_size, GPU)
 
     if use_sparse:
         return woodelf_sparse(
