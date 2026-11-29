@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 import xgboost as xgb
 
-from shared_fixtures_and_utils import trainset, testset, xgb_model, xgb_model_depth_16, \
+from shared_fixtures_and_utils import trainset, testset, xgb_model, xgb_model_100_trees, xgb_model_depth_16, \
     assert_shap_package_is_same_as_woodelf, assert_shap_package_is_same_as_woodelf_on_interaction_values
 from woodelf.core.trees.parse_models import load_decision_tree_ensemble_model
 
@@ -33,7 +33,7 @@ from woodelf.simple_woodelf import calculate_background_metric, calculate_path_d
 import lightgbm as lgb
 
 
-FIXTURES = [trainset, testset, xgb_model, xgb_model_depth_16]
+FIXTURES = [trainset, testset, xgb_model, xgb_model_100_trees, xgb_model_depth_16]
 
 TOLERANCE = 0.00001
 
@@ -132,16 +132,18 @@ def test_compute_f(simple_path):
 ],
     ids=["SHAP use_neighbor_leaf_trick=False", "SHAP use_neighbor_leaf_trick=True",
          "SHAP IV use_neighbor_leaf_trick=False", "SHAP IV use_neighbor_leaf_trick=True"])
-def test_calculate_background_metric_for_high_depth(trainset, testset, xgb_model, use_neighbor_leaf_trick, metric_cls):
+def test_calculate_background_metric_for_high_depth(
+        trainset, testset, xgb_model_100_trees, use_neighbor_leaf_trick, metric_cls
+):
     start_time = time.time()
     simple_woodelf_values = calculate_background_metric(
-        xgb_model, testset, trainset, metric=metric_cls()
+        xgb_model_100_trees, testset, trainset, metric=metric_cls()
     )
     print("simple woodelf took: ", time.time() - start_time)
 
     start_time = time.time()
     high_depth_woodelf_values = woodelf_for_high_depth(
-        xgb_model, testset, trainset, metric=metric_cls(), use_neighbor_leaf_trick=use_neighbor_leaf_trick
+        xgb_model_100_trees, testset, trainset, metric=metric_cls(), use_neighbor_leaf_trick=use_neighbor_leaf_trick
     )
     print("high depth woodelf took: ", time.time() - start_time)
 
@@ -448,7 +450,7 @@ def test_v2cii_matches_v1(trainset, testset, xgb_model, metric, path_dependent):
     trainset = trainset if not path_dependent else None
     testset = testset.head(200)
     model_obj = load_decision_tree_ensemble_model(xgb_model, list(testset.columns))
-    model_obj = DecisionTreesEnsemble(model_obj.trees[:3]) # the first 3 of the 100 trees, to keep the test short
+    model_obj = DecisionTreesEnsemble(model_obj.trees[:3]) # the first 3 of the 10 trees, to keep the test short
     v1_values = woodelf_for_high_depth(
         model_obj, testset, trainset, metric=metric, model_was_loaded=True,
         path_to_matrices_calculator=HighDepthWoodelfV1PathToSVectors(metric=metric, max_depth=model_obj.max_depth)

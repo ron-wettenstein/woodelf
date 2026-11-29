@@ -10,8 +10,9 @@ import xgboost as xgb
 import shap
 from sklearn.datasets import make_classification
 
-from shared_fixtures_and_utils import RESOURCES_PATH, trainset, testset, xgb_model, xgb_model_depth_16, xgb_model_depth_22, \
-    assert_shap_package_is_same_as_woodelf, assert_shap_package_is_same_as_woodelf_on_interaction_values
+from shared_fixtures_and_utils import RESOURCES_PATH, trainset, testset, xgb_model, xgb_model_100_trees, \
+    xgb_model_depth_16, xgb_model_depth_22, assert_shap_package_is_same_as_woodelf, \
+    assert_shap_package_is_same_as_woodelf_on_interaction_values
 from woodelf.core.cube_metric import ShapleyValues, BanzhafValues, ShapleyInteractionValues, \
     GeneralShapleyInteractionValues, GeneralBanzhafInteractionValues, BanzhafInteractionValues
 from woodelf.core.cube_metric import (
@@ -23,21 +24,21 @@ from woodelf.high_depth_woodelf import woodelf_for_high_depth
 from woodelf.woodelf_sparse import woodelf_sparse, hybrid_woodelf
 from woodelf.simple_woodelf import calculate_path_dependent_metric, calculate_background_metric
 
-FIXTURES = [trainset, testset, xgb_model, xgb_model_depth_16, xgb_model_depth_22]
+FIXTURES = [trainset, testset, xgb_model, xgb_model_100_trees, xgb_model_depth_16, xgb_model_depth_22]
 
 TOLERANCE = 0.00001
 
 @pytest.mark.parametrize("metric",
                          [ShapleyValues(), BanzhafValues()],
                          ids=["shapley", "banzhaf"])
-def test_linear_tree_metric_on_a_model(testset, xgb_model, metric):
+def test_linear_tree_metric_on_a_model(testset, xgb_model_100_trees, metric):
 
     simple_woodelf_values = calculate_path_dependent_metric(
-        xgb_model, testset, metric=metric
+        xgb_model_100_trees, testset, metric=metric
     )
 
     vectorized_linear_tree_values = woodelf_sparse(
-        xgb_model, testset, None, metric, GPU=False
+        xgb_model_100_trees, testset, None, metric, GPU=False
     )
 
     for feature in simple_woodelf_values:
@@ -142,9 +143,9 @@ def test_mn_background_shap_on_high_depth_models(trainset, testset, xgb_model_de
     BanzhafValues(),
     GeneralShapleyInteractionValues(3, 3)
 ], ids=["shap_iv", "banzhaf_iv", "shap", "banzhaf", "order_3_shap"])
-def test_mn_background_vs_woodelf_hd(trainset, testset, xgb_model, metric):
-    cii_values = woodelf_sparse(xgb_model, testset, trainset, metric)
-    dense_values = woodelf_for_high_depth(xgb_model, testset, trainset, metric)
+def test_mn_background_vs_woodelf_hd(trainset, testset, xgb_model_100_trees, metric):
+    cii_values = woodelf_sparse(xgb_model_100_trees, testset, trainset, metric)
+    dense_values = woodelf_for_high_depth(xgb_model_100_trees, testset, trainset, metric)
 
     assert set(cii_values) == set(dense_values)
     for key in set(cii_values):

@@ -62,7 +62,14 @@ def testset() -> pd.DataFrame:
 
 @pytest.fixture
 def xgb_model() -> xgb.Booster:
+    # The first 10 trees of IEEE-CIS_full_xgboost_model.json (xgboost's booster[:10]) - enough for most tests
     return load_xgboost(os.path.join(RESOURCES_PATH, "IEEE-CIS_xgboost_model.json"))
+
+@pytest.fixture
+def xgb_model_100_trees() -> xgb.Booster:
+    # The full model, trained with XGB_PARAMS for 100 rounds. 10x slower to explain than xgb_model,
+    # so only one key test per algorithm uses it
+    return load_xgboost("IEEE-CIS_full_xgboost_model.json")
 
 @pytest.fixture
 def hist_gradient_boosting_model() -> HistGradientBoostingRegressor:

@@ -6,21 +6,22 @@ import xgboost as xgb
 
 from woodelf.core.trees.decision_trees_ensemble import DecisionTreesEnsemble
 from woodelf.explainer import WoodelfExplainer
-from shared_fixtures_and_utils import testset, trainset, xgb_model, xgb_model_depth_16, xgb_model_depth_22
+from shared_fixtures_and_utils import testset, trainset, xgb_model, xgb_model_100_trees, xgb_model_depth_16, \
+    xgb_model_depth_22
 from woodelf.core.trees.parse_models import load_decision_tree_ensemble_model
 
-FIXTURES = [testset, trainset, xgb_model, xgb_model_depth_16, xgb_model_depth_22]
+FIXTURES = [testset, trainset, xgb_model, xgb_model_100_trees, xgb_model_depth_16, xgb_model_depth_22]
 
 TOLERANCE = 0.00001
 
-def test_background_shap_using_shap_package_is_same_as_using_woodelf_explainer(trainset, testset, xgb_model):
+def test_background_shap_using_shap_package_is_same_as_using_woodelf_explainer(trainset, testset, xgb_model_100_trees):
     start_time = time.time()
-    explainer = shap.TreeExplainer(xgb_model, trainset, feature_perturbation='interventional')
+    explainer = shap.TreeExplainer(xgb_model_100_trees, trainset, feature_perturbation='interventional')
     shap_package_values = explainer.shap_values(testset)
     print("shap took: ", time.time() - start_time)
 
     start_time = time.time()
-    woodelf_explainer = WoodelfExplainer(xgb_model, trainset, feature_perturbation='interventional')
+    woodelf_explainer = WoodelfExplainer(xgb_model_100_trees, trainset, feature_perturbation='interventional')
     woodelf_values = woodelf_explainer.shap_values(testset)
     print("woodelf took: ", time.time() - start_time)
 
