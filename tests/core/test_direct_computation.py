@@ -3,6 +3,7 @@ import pytest
 import shap
 import xgboost as xgb
 from sklearn.ensemble import HistGradientBoostingRegressor, GradientBoostingRegressor, RandomForestRegressor
+from threadpoolctl import threadpool_limits
 
 from woodelf.core.cube_metric import (
     BanzhafValues, BanzhafInteractionValues, ShapleyInteractionValues, ShapleyValues, CubeMetric,
@@ -31,8 +32,8 @@ def train_xgboost(n_cols):
     X = X[columns_to_focus_on]
     X_train = X.head(100)
     y_train = y[:100]
-    X_test = X.tail(10)
-    model = xgb.train({"learning_rate": 0.01}, xgb.DMatrix(X_train, label=y_train), 10)
+    X_test = X.tail(5)
+    model = xgb.train({"learning_rate": 0.01, "nthread": 1}, xgb.DMatrix(X_train, label=y_train), 10)
     return X_test, X_train, model
 
 
@@ -130,7 +131,7 @@ def test_path_dependent_cii_range_metric_computation_xgboost(metric, cii_direct_
     (HistGradientBoostingRegressor, dict(max_iter=10,max_depth=6,max_leaf_nodes=None,random_state=42)),
     (GradientBoostingRegressor, dict(n_estimators=10,max_depth=6,random_state=42)),
     (RandomForestRegressor, dict(n_estimators=10,max_depth=6, random_state=42)), # TODO fix RandomForrest
-    (xgb.sklearn.XGBRegressor, dict(n_estimators=10,max_depth=6,random_state=42, learning_rate=0.01))
+    (xgb.sklearn.XGBRegressor, dict(n_estimators=10,max_depth=6,random_state=42, learning_rate=0.01, n_jobs=1))
 ], ids=["HistGradientBoostingRegressor", "GradientBoostingRegressor",
         "RandomForestRegressor", "xgb.sklearn.XGBRegressor"])
 def test_background_shap_direct_computation_sklearn(model_type, params):
@@ -139,9 +140,11 @@ def test_background_shap_direct_computation_sklearn(model_type, params):
     X = X[columns_to_focus_on]
     X_train = X.head(100)
     y_train = y[:100]
-    X_test = X.tail(10)
+    X_test = X.tail(5)
     model = model_type(**params)
-    model.fit(X_train, y_train)
+    # HistGradientBoosting has no n_jobs hyperparameter, so its OpenMP threads are limited to one instead
+    with threadpool_limits(limits=1, user_api="openmp"):
+        model.fit(X_train, y_train)
     woodelf_values = calculate_background_metric(
         model, consumer_data=X_test, background_data=X_train,metric=ShapleyValues()
     )

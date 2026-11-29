@@ -7,6 +7,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor, GradientBoostingRegr
     ExtraTreesRegressor, ExtraTreesClassifier, GradientBoostingClassifier, HistGradientBoostingClassifier, \
     IsolationForest, RandomForestClassifier
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+from threadpoolctl import threadpool_limits
 
 from woodelf.core.cube_metric import ShapleyValues, ShapleyInteractionValues, GeneralShapleyInteractionValues, \
     GeneralBanzhafInteractionValues, MobiusCoefficients, FaithfulShapleyInteractionValues, PDIVOrder1Or2, CPDVMetric
@@ -283,10 +284,10 @@ def test_single_leaf_tree(trainset, testset):
     (HistGradientBoostingRegressor, dict(max_iter=10,max_depth=6,max_leaf_nodes=None,random_state=42)),
     (GradientBoostingRegressor, dict(n_estimators=10,max_depth=6,random_state=42)),
     (RandomForestRegressor, dict(n_estimators=10,max_depth=6, random_state=42)),
-    (xgb.sklearn.XGBRegressor, dict(n_estimators=10,max_depth=6, random_state=42, learning_rate=0.01)),
+    (xgb.sklearn.XGBRegressor, dict(n_estimators=10,max_depth=6, random_state=42, learning_rate=0.01, n_jobs=1)),
     (ExtraTreesRegressor, dict(n_estimators=10,max_depth=6,random_state=42)),
     (DecisionTreeRegressor, dict(max_depth=6, random_state=42)),
-    (lgb.LGBMRegressor, dict(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.01))
+    (lgb.LGBMRegressor, dict(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.01, n_jobs=1))
 ], ids=["HistGradientBoostingRegressor", "GradientBoostingRegressor",
         "RandomForestRegressor", "xgb.sklearn.XGBRegressor", "ExtraTreesRegressor", "DecisionTreeRegressor", "LGBMRegressor"])
 def test_woodelf_high_depths_against_shap_on_sklearn_regressor_model(model_type, params):
@@ -295,7 +296,9 @@ def test_woodelf_high_depths_against_shap_on_sklearn_regressor_model(model_type,
     y_train = y[:100]
     X_test = X.tail(10)
     model = model_type(**params)
-    model.fit(X_train, y_train)
+    # HistGradientBoosting has no n_jobs hyperparameter, so its OpenMP threads are limited to one instead
+    with threadpool_limits(limits=1, user_api="openmp"):
+        model.fit(X_train, y_train)
 
     # background shap
     explainer = shap.TreeExplainer(model, X_test, model_output="raw")
@@ -329,10 +332,10 @@ def test_woodelf_high_depths_against_shap_on_sklearn_regressor_model(model_type,
     (ExtraTreesClassifier,dict(n_estimators=10, max_depth=6, random_state=42)),
     (RandomForestClassifier, dict(n_estimators=10,max_depth=6, random_state=42)),
     (xgb.sklearn.XGBClassifier, dict(n_estimators=10,max_depth=6,random_state=42,learning_rate=0.01,
-        base_score=0.5,eval_metric="logloss",use_label_encoder=False)),
+        base_score=0.5,eval_metric="logloss",use_label_encoder=False, n_jobs=1)),
     (IsolationForest, dict(n_estimators=10,contamination=0.2,random_state=42)),
     (DecisionTreeClassifier,  dict(max_depth=6, random_state=42)),
-    (lgb.LGBMClassifier, dict(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.01)),
+    (lgb.LGBMClassifier, dict(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.01, n_jobs=1)),
 ], ids=["HistGradientBoostingClassifier",
         "GradientBoostingClassifier",
         "ExtraTreesClassifier",
@@ -346,7 +349,9 @@ def test_woodelf_high_depths_against_shap_on_sklearn_classifier_model(model_type
     X, y = make_classification(n_samples=100, n_features=12, n_informative=6, n_redundant=2, n_classes=2, class_sep=1.0, random_state=42)
 
     model = model_type(**params)
-    model.fit(X, y)
+    # HistGradientBoosting has no n_jobs hyperparameter, so its OpenMP threads are limited to one instead
+    with threadpool_limits(limits=1, user_api="openmp"):
+        model.fit(X, y)
 
     features = [f"x{i}" for i in range(X.shape[1])]
     X = pd.DataFrame(X, columns=features)
@@ -390,8 +395,8 @@ def test_woodelf_high_depths_against_shap_on_sklearn_classifier_model(model_type
     (RandomForestClassifier, dict(n_estimators=10, max_depth=6, random_state=42)),
     (DecisionTreeClassifier, dict(max_depth=6, random_state=42)),
     (xgb.sklearn.XGBClassifier, dict(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.1,
-                                     eval_metric="mlogloss")),
-    (lgb.LGBMClassifier, dict(n_estimators=10, max_depth=6, random_state=42, verbose=-1)),
+                                     eval_metric="mlogloss", n_jobs=1)),
+    (lgb.LGBMClassifier, dict(n_estimators=10, max_depth=6, random_state=42, verbose=-1, n_jobs=1)),
 ], ids=["ExtraTreesClassifier", "RandomForestClassifier", "DecisionTreeClassifier",
         "xgb.sklearn.XGBClassifier", "lgb.LGBMClassifier"])
 @pytest.mark.parametrize("class_index", [0, 1, 2, 3],

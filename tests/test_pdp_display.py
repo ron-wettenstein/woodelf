@@ -17,6 +17,7 @@ import pandas as pd
 import pytest
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.inspection import PartialDependenceDisplay, partial_dependence
+from threadpoolctl import threadpool_limits
 from unittest.mock import patch, MagicMock
 
 from shared_fixtures_and_utils import trainset, hist_gradient_boosting_model
@@ -68,7 +69,9 @@ def small_model_and_data():
     })
     y = X["a"] * 2 + X["b"] ** 2
     model = HistGradientBoostingRegressor(max_iter=30, max_depth=4, random_state=42)
-    model.fit(X, y)
+    # HistGradientBoosting has no n_jobs hyperparameter, so its OpenMP threads are limited to one instead
+    with threadpool_limits(limits=1, user_api="openmp"):
+        model.fit(X, y)
     return model, X
 
 

@@ -1,27 +1,28 @@
 import numpy as np
 import sklearn
 
-from shared_fixtures_and_utils import trainset, testset, hist_gradient_boosting_model
+from shared_fixtures_and_utils import trainset, testset, hist_gradient_boosting_model, california_trainset, \
+    california_hist_gradient_boosting_model
 from woodelf.pdp import woodelf_fast_pdp, build_points_for_pdp, woodelf_pdp_joint
 
-FIXTURES = [testset, trainset, hist_gradient_boosting_model]
+FIXTURES = [testset, trainset, hist_gradient_boosting_model, california_trainset, california_hist_gradient_boosting_model]
 
 TOLERANCE = 0.00001
 
-def test_woodelf_pdp_vs_sklearn(trainset, hist_gradient_boosting_model):
-    points_df = build_points_for_pdp(hist_gradient_boosting_model, trainset, k=5)
+def test_woodelf_pdp_vs_sklearn(california_trainset, california_hist_gradient_boosting_model):
+    points_df = build_points_for_pdp(california_hist_gradient_boosting_model, california_trainset, k=5)
     pdp_woodelf_fast_values = woodelf_fast_pdp(
-        hist_gradient_boosting_model, consumer_data=points_df, background_data=trainset,
+        california_hist_gradient_boosting_model, consumer_data=points_df, background_data=california_trainset,
         GPU=False, model_was_loaded = False, centered = False, use_woodelfhd=False
     )
     pdp_woodelfhd_values = woodelf_fast_pdp(
-        hist_gradient_boosting_model, consumer_data=points_df, background_data=trainset,
+        california_hist_gradient_boosting_model, consumer_data=points_df, background_data=california_trainset,
         GPU=False, model_was_loaded=False, centered=False, use_woodelfhd=True
     )
 
-    for f in trainset.columns:
+    for f in california_trainset.columns:
         pdp_result_sklean = sklearn.inspection.partial_dependence(
-            estimator=hist_gradient_boosting_model, X=trainset, features=[f], feature_names=[f],
+            estimator=california_hist_gradient_boosting_model, X=california_trainset, features=[f], feature_names=[f],
             custom_values={f: points_df[f]},
             method='brute', kind='average'
         )
