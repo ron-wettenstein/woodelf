@@ -1,4 +1,5 @@
 import time
+from collections import defaultdict
 from typing import List
 
 import numpy as np
@@ -85,29 +86,23 @@ class WoodelfExplainer:
                 exclude_zero_contribution_features=exclude_zero_contribution_features,
                 path_to_matrices_calculator=path_to_matrices_calculator, verbose=verbose
             )
-            zeros_series = pd.Series(0, index=X.index)
-            # The positions of each feature's pairs, found in one pass over the columns. Searching all the
-            # pairs once per feature is quadratic in the number of features (397 x 157,609 pairs took ~5s)
-            pair_positions = {}
-            for position, pair in enumerate(shapley_ivs.columns):
-                pair_positions.setdefault(pair[0], []).append(position)
-            no_pairs_sum = np.zeros(len(X))  # what pandas sums over no columns: float64 zeros
-            diagonal = {}
-            for feature in X.columns:
-                shap_value = shapley_values[feature] if feature in shapley_values.columns else zeros_series
-                if feature in pair_positions:
-                    sum_interactions = shapley_ivs.iloc[:, pair_positions[feature]].sum(axis=1).to_numpy()
-                else:
-                    sum_interactions = no_pairs_sum
-                diagonal[(feature, feature)] = shap_value.to_numpy() - sum_interactions
-            for pair, values in diagonal.items():
-                shapley_ivs[pair] = values
+            self._set_interactions_with_itself(shapley_ivs, shapley_values, X)
 
         if not as_df:
             return shapley_ivs.values.reshape(
                 len(X), len(X.columns), len(X.columns)
             )
         return shapley_ivs
+
+    @staticmethod
+    def _set_interactions_with_itself(shapley_ivs: pd.DataFrame, shapley_values: pd.DataFrame, X: pd.DataFrame):
+        pair_positions = defaultdict(list)
+        for position, (first_feature, _) in enumerate(shapley_ivs.columns):
+            pair_positions[first_feature].append(position)
+        zeros_series = pd.Series(0, index=X.index)
+        for feature in X.columns:
+            sum_interactions = shapley_ivs.iloc[:, pair_positions[feature]].sum(axis=1)
+            shapley_ivs[(feature, feature)] = shapley_values.get(feature, zeros_series) - sum_interactions
 
     def banzhaf_values(
             self, X, tree_limit: int = None,
