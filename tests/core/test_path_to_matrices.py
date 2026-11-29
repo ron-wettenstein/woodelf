@@ -7,7 +7,7 @@ from woodelf.core.cube_metric import ShapleyValues, BanzhafValues, ShapleyIntera
 from woodelf.core.path_to_s_vectors.simple_p2s import SimpleWoodelfPathToSVectors
 from woodelf.core.path_to_s_vectors.woodelfhd_v1_p2s import HighDepthWoodelfV1PathToSVectors
 from woodelf.core.path_to_s_vectors.woodelfhd_v2_p2s import HighDepthWoodelfV2PathToSVectors, \
-    HighDepthWoodelfV2CardinalityInteractionIndicesPathToSVectors
+    HighDepthWoodelfV2CardinalityInteractionIndicesPathToSVectors, superset_sums_matrix
 from woodelf.core.path_to_s_vectors.archive.woodelfhd_paper_version_p2s import HighDepthWoodelfPaperVersionPathToSVectors, \
     HighDepthWoodelfOriginalVersionPathToSVectors
 from woodelf.core.path_to_s_vectors.mn_background_p2s import MNBackgroundPathToSVectors, \
@@ -28,6 +28,14 @@ class HighDepthWoodelfV2ConsumerPatternsOnlyPathToSVectors(HighDepthWoodelfV2Pat
     """V2 that always computes every s vector only at the consumer patterns."""
     FULL_S_VECTOR_CONSUMERS_RATIO = np.inf
     FULL_PAIR_S_VECTOR_CONSUMERS_RATIO = np.inf
+
+
+class HighDepthWoodelfV2LongPathsPathToSVectors(HighDepthWoodelfV2FullSVectorsPathToSVectors):
+    """
+    V2 that treats every path as a long one: one pass per bit instead of the matrix products of the short paths, and
+    one s vector per feature instead of the s vectors of all the features at once.
+    """
+    MATRIX_PRODUCTS_MAX_DEPTH = 0
 
 
 V2CII = HighDepthWoodelfV2CardinalityInteractionIndicesPathToSVectors
@@ -90,11 +98,13 @@ _P2S_SUPPORT = {
 # These return the values of the given consumer patterns (by position), the rest return s vectors indexed by pattern value
 _POSITIONAL_P2S = (MNBackgroundPathToSVectors, MNBackgroundMatrixMultiplicationPathToSVectors, LTSRecursivePathToSVectors)
 # (reference, candidate). V2 has two ways to get the consumers values (see FULL_S_VECTOR_CONSUMERS_RATIO), its two
-# variants above force each of them
+# variants above force each of them. The paths here are short ones (see MATRIX_PRODUCTS_MAX_DEPTH), the long paths
+# variant runs them through the code of the long paths
 _P2S_PAIRS = [
     (HighDepthWoodelfV1PathToSVectors, HighDepthWoodelfV2PathToSVectors),
     (HighDepthWoodelfV1PathToSVectors, HighDepthWoodelfV2FullSVectorsPathToSVectors),
     (HighDepthWoodelfV1PathToSVectors, HighDepthWoodelfV2ConsumerPatternsOnlyPathToSVectors),
+    (HighDepthWoodelfV1PathToSVectors, HighDepthWoodelfV2LongPathsPathToSVectors),
     (HighDepthWoodelfV2PathToSVectors, MNBackgroundPathToSVectors),
     (MNBackgroundPathToSVectors, MNBackgroundMatrixMultiplicationPathToSVectors),
     (MNBackgroundPathToSVectors, MNBackgroundMatrixMultiplicationFasterPathToSVectors),
@@ -194,6 +204,65 @@ def test_prepare_f(p2s_cls):
     f = np.arange(2 ** 10, dtype=np.float64)
     p2s_cls._prepare_f(depth=10, f=f, GPU=False)
     np.testing.assert_array_equal(f, np.arange(2 ** 10, dtype=np.float64))
+
+
+def test_superset_sums_matrix():
+    num_bits = 4
+    x = np.random.default_rng(0).random(2 ** num_bits)
+    u = superset_sums_matrix(num_bits)
+    for pattern in range(2 ** num_bits):
+        supersets = [other for other in range(2 ** num_bits) if other & pattern == pattern]
+        subsets = [other for other in range(2 ** num_bits) if other & pattern == other]
+        np.testing.assert_allclose((u @ x)[pattern], x[supersets].sum())
+        np.testing.assert_allclose((u.T @ x)[pattern], x[subsets].sum())
+
+
+@pytest.mark.parametrize("metric_cls", _ALL_METRICS, ids=[metric_cls.__name__ for metric_cls in _ALL_METRICS])
+def test_v2_matrix_products_match_the_passes(metric_cls):
+    # Up to MATRIX_PRODUCTS_MAX_DEPTH features the shared s vectors come from matrix products, on longer paths from one
+    # pass per bit. Both add the same terms, so in float64 they agree to far below the float32 TOLERANCE
+    max_depth = HighDepthWoodelfV2PathToSVectors.MATRIX_PRODUCTS_MAX_DEPTH + 1 # the first depth that runs the passes
+    products_p2s = HighDepthWoodelfV2PathToSVectors(metric=metric_cls(), max_depth=max_depth, GPU=False)
+    passes_p2s = HighDepthWoodelfV2LongPathsPathToSVectors(metric=metric_cls(), max_depth=max_depth, GPU=False)
+    rng = np.random.default_rng(0)
+    for depth in range(1, max_depth + 1):
+        for dtype, tolerance in [(np.float64, 1e-12), (np.float32, TOLERANCE)]:
+            f = rng.random(2 ** depth)
+            f = (f / f.sum()).astype(dtype)
+            f_before = f.copy()
+            expected = passes_p2s._get_shared_s_vectors(depth, f, w=1.5)
+            actual = products_p2s._get_shared_s_vectors(depth, f, w=1.5)
+            np.testing.assert_array_equal(f, f_before) # f must not change (the neighbor leaf trick reuses it)
+            assert len(actual) == len(expected)
+            for actual_s, expected_s in zip(actual, expected):
+                assert actual_s.dtype == expected_s.dtype
+                np.testing.assert_allclose(actual_s, expected_s, atol=tolerance, err_msg=f"depth {depth}, {dtype.__name__}")
+
+
+@pytest.mark.parametrize("metric_cls", [ShapleyValues, BanzhafValues], ids=["ShapleyValues", "BanzhafValues"])
+def test_v2_s_vectors_of_all_the_features_match_one_s_vector_per_feature(metric_cls):
+    # With many consumers, the values of a short path build the s vectors of all the features at once, and a long path
+    # builds them one feature at a time. Background mode computes in float64, so they agree to far below TOLERANCE
+    all_features_p2s = HighDepthWoodelfV2FullSVectorsPathToSVectors(metric=metric_cls(), max_depth=_DEPTH, GPU=False)
+    per_feature_p2s = HighDepthWoodelfV2LongPathsPathToSVectors(metric=metric_cls(), max_depth=_DEPTH, GPU=False)
+    assert _DEPTH in all_features_p2s.cleared_bit_patterns and not per_feature_p2s.cleared_bit_patterns
+    for w_neighbor in [None, 0.5]:
+        for consumers, consumer_patterns in _CONSUMER_PATTERNS.items():
+            reference = _leaf_consumer_values(per_feature_p2s, "background", consumer_patterns, 3.0, w_neighbor)
+            actual = _leaf_consumer_values(all_features_p2s, "background", consumer_patterns, 3.0, w_neighbor)
+            _assert_same_leaf_values(actual, reference, f"w_neighbor={w_neighbor}, {consumers}", tolerance=1e-12)
+
+
+def test_v2_builds_the_s_vectors_of_all_the_features_only_for_values():
+    # Interaction values have a pair of features per s vector, so they keep the loop over the pairs
+    for metric_cls in [ShapleyValues, BanzhafValues]:
+        p2s = HighDepthWoodelfV2PathToSVectors(metric=metric_cls(), max_depth=3, GPU=False)
+        assert sorted(p2s.cleared_bit_patterns) == [1, 2, 3]
+        # Row i clears the bit of the i-th feature of the path, the first feature is the most significant bit
+        np.testing.assert_array_equal(p2s.cleared_bit_patterns[2], [[0, 1, 0, 1], [0, 0, 2, 2]])
+    for metric_cls in [ShapleyInteractionValues, BanzhafInteractionValues]:
+        assert not HighDepthWoodelfV2PathToSVectors(metric=metric_cls(), max_depth=3, GPU=False).cleared_bit_patterns
+    assert not V2CII(metric=GeneralShapleyInteractionValues(1, 2), max_depth=3, GPU=False).cleared_bit_patterns
 
 
 def test_paths_shorter_than_the_interaction_order():

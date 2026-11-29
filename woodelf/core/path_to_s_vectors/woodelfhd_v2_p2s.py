@@ -30,6 +30,17 @@ def secondary_diagonal_popcounts(depth: int) -> np.ndarray:
     return safe_bitwise_count(np.arange(2 ** depth))
 
 
+def superset_sums_matrix(num_bits: int) -> np.ndarray:
+    """
+    The 0/1 matrix U of the superset sums over the patterns of num_bits bits: U[i, j] = 1 when the set bits of j include
+    those of i. So (U @ x)[i] is the sum of x over the supersets of i, and (U.T @ x)[i] is its sum over the subsets of i.
+    """
+    u = np.ones((1, 1), dtype=np.float32)
+    for _ in range(num_bits):
+        u = np.kron(u, np.array([[1, 1], [0, 1]], dtype=np.float32))
+    return u
+
+
 def _values_diagonals(depth: int, v_plus: Callable, v_minus: Callable) -> Tuple[np.ndarray, np.ndarray]:
     """
     The secondary diagonals of M+ and M-. v_plus(p, q) and v_minus(p, q) are the values of a positive literal and of a
@@ -102,6 +113,10 @@ class HighDepthWoodelfV2PathToSVectors(WoodelfPathToSVectors):
     # The ratios are the benchmarked crossovers: a pair takes 3 lookups per consumer in the direct way, a feature only 1
     FULL_S_VECTOR_CONSUMERS_RATIO = 1.0
     FULL_PAIR_S_VECTOR_CONSUMERS_RATIO = 0.5
+    # On paths of up to MATRIX_PRODUCTS_MAX_DEPTH features (CPU only) the StrassenLike multiplication sums over the
+    # supersets and the subsets with matrix products instead of one pass per bit: on such short vectors the 2 * depth
+    # passes cost more than four small matrix products. Benchmarked: 2-4x faster per leaf for 4 to 12 features, slower from 13
+    MATRIX_PRODUCTS_MAX_DEPTH = 12
 
     def __init__(self, metric: CubeMetric, max_depth: int, GPU: bool = False):
         super().__init__(metric, max_depth, GPU)
@@ -124,6 +139,14 @@ class HighDepthWoodelfV2PathToSVectors(WoodelfPathToSVectors):
         start_time = time.time()
         self.diagonals = {}
         self._build_diagonals()
+        # cleared_bit_patterns[depth][i, c] = c^-i: the pattern c with the bit of the i-th feature of the path set to 0.
+        # Built for the short paths of values (not interaction values) on CPU, see _add_consumer_values
+        self.cleared_bit_patterns = {}
+        if not metric.INTERACTION_VALUE and not GPU:
+            for depth in range(1, min(max_depth, self.MATRIX_PRODUCTS_MAX_DEPTH) + 1):
+                self.cleared_bit_patterns[depth] = np.arange(2 ** depth) & ~(1 << np.arange(depth - 1, -1, -1))[:, None]
+        # superset_sums_matrices[b] is the superset sums matrix of b bits, used for each half of the bits of a short path
+        self.superset_sums_matrices = [superset_sums_matrix(b) for b in range((self.MATRIX_PRODUCTS_MAX_DEPTH + 1) // 2 + 1)]
         self.matrices_init_time = time.time() - start_time
 
     @staticmethod
@@ -163,20 +186,31 @@ class HighDepthWoodelfV2PathToSVectors(WoodelfPathToSVectors):
         all computed with the StrassenLike multiplication and multiplied by the leaf weight w.
         """
         self.s_computation_calls += 1
-        self.total_f_sizes += np.sum(f != 0)
+        self.total_f_sizes += self.xp.count_nonzero(f)
         start_time = time.time()
 
-        start_time_f_prepare = time.time()
-        f = self._prepare_f(depth, f, self.GPU)
-        self.f_prepare_time += time.time() - start_time_f_prepare
+        if depth <= self.MATRIX_PRODUCTS_MAX_DEPTH and not self.GPU:
+            # Short path: the sums of the passes below, as matrix products. A vector over the 2^depth patterns is viewed
+            # as a (high bits, low bits) matrix X. Its superset sums over all the bits are U_high @ X @ U_low.T (the
+            # superset sums over the high bits, then over the low bits), and its subset sums are U_high.T @ X @ U_low
+            u_high, u_low = self.superset_sums_matrices[depth - depth // 2], self.superset_sums_matrices[depth // 2]
+            start_time_f_prepare = time.time()
+            f = (u_high @ f.reshape(len(u_high), len(u_low)) @ u_low.T).reshape(-1)
+            self.f_prepare_time += time.time() - start_time_f_prepare
+            s_matrix = self.diagonals[depth] * f[::-1] # reversed as this is not the (0,0)-(1,1)-..-(n,n) diagonal but the (0,n)-(1,n-1)-..-(n,0) diagonal
+            s_matrix = (u_high.T @ s_matrix.reshape(-1, len(u_high), len(u_low)) @ u_low).reshape(-1, 2 ** depth)
+        else:
+            start_time_f_prepare = time.time()
+            f = self._prepare_f(depth, f, self.GPU)
+            self.f_prepare_time += time.time() - start_time_f_prepare
 
-        # Row k of s_matrix is the k-th shared s vector. The diagonals are a C-contiguous (rows, 2^depth) array, so is
-        # the product: the reshapes below must be views, a reshape that copies would silently lose the in-place updates
-        s_matrix = self.diagonals[depth] * f[::-1] # reversed as this is not the (0,0)-(1,1)-..-(n,n) diagonal but the (0,n)-(1,n-1)-..-(n,0) diagonal
-        num_rows = s_matrix.shape[0]
-        for d in range(0, depth, 1):
-            v = s_matrix.reshape(num_rows, -1, 2, 2 ** d) # view only: split each index into (higher bits, bit d, lower bits)
-            v[:, :, 1] += v[:, :, 0] # elements with bit d = 1 get the element with bit d = 0 added to them
+            # Row k of s_matrix is the k-th shared s vector. The diagonals are a C-contiguous (rows, 2^depth) array, so is
+            # the product: the reshapes below must be views, a reshape that copies would silently lose the in-place updates
+            s_matrix = self.diagonals[depth] * f[::-1] # reversed as this is not the (0,0)-(1,1)-..-(n,n) diagonal but the (0,n)-(1,n-1)-..-(n,0) diagonal
+            num_rows = s_matrix.shape[0]
+            for d in range(0, depth, 1):
+                v = s_matrix.reshape(num_rows, -1, 2, 2 ** d) # view only: split each index into (higher bits, bit d, lower bits)
+                v[:, :, 1] += v[:, :, 0] # elements with bit d = 1 get the element with bit d = 0 added to them
 
         s_matrix *= w
 
@@ -279,7 +313,25 @@ class HighDepthWoodelfV2PathToSVectors(WoodelfPathToSVectors):
             )
         start_time = time.time()
 
-        if self._uses_full_s_vectors(len(consumer_patterns), depth):
+        if self._uses_full_s_vectors(len(consumer_patterns), depth) and depth in self.cleared_bit_patterns:
+            # Many consumers and a short path (values only): the s vectors of all the features at once, with one
+            # indexing operation instead of one broadcast addition per feature. Row i is s_i[c] = s+[c] + s_R[c^-i]
+            s_plus, s_r = combined_s_vectors
+            s_vectors = s_plus + s_r[self.cleared_bit_patterns[depth]] # (D, 2^D)
+            if neighbor_combined_s_vectors is not None:
+                neighbor_s_plus, neighbor_s_r = neighbor_combined_s_vectors
+                neighbor_s_vectors = neighbor_s_plus + neighbor_s_r[self.cleared_bit_patterns[depth]]
+                # The neighbor's decision patterns flip the last bit: its s vectors are added with the two elements of
+                # every pair (2k, 2k+1) swapped, as in the loop of the long paths below
+                s_vectors_pairs = s_vectors.reshape(depth, -1, 2) # view only
+                s_vectors_pairs += neighbor_s_vectors.reshape(depth, -1, 2)[:, :, ::-1]
+            for key, s_vector in zip(features_in_path, s_vectors):
+                feature_values = s_vector[consumer_patterns] # a new array (not a row of s_vectors), so it can be stored as is
+                if key in values:
+                    values[key] += feature_values
+                else:
+                    values[key] = feature_values
+        elif self._uses_full_s_vectors(len(consumer_patterns), depth):
             # Many consumers: build every s vector over all the 2^D patterns (reusing one array) and index it once
             s_vector = self.xp.empty(2 ** depth, dtype=combined_s_vectors[0].dtype)
             neighbor_s_vector = None if neighbor_combined_s_vectors is None else self.xp.empty_like(s_vector)
