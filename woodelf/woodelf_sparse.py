@@ -41,13 +41,16 @@ _SUPPORTED_SPARSE_BACKGROUND_METRICS = (ShapleyValues, BanzhafValues, Cardinalit
 _SUPPORTED_SPARSE_PATH_DEPENDENT_METRICS = (ShapleyValues, BanzhafValues, ShapleyInteractionValues)
 
 
-def use_sparse_approach(depth, metric, is_background, background_size=None):
+def use_sparse_approach(depth, metric, is_background, background_size=None, GPU=False):
     """
     True when sparse WOODELF is expected to be faster than WoodelfHD on trees whose decision patterns are at most
     depth long. In background mode it also depends on the number of background rows: sparse WOODELF pays for every
     pair of distinct consumer and background patterns in a leaf, WoodelfHD pays O(D * 2^D) whatever their number is.
     The thresholds and the measurements behind them are explained in docs/woodelf_hybrid_thresholds_29_11_2026.html.
+    Always False on GPU: sparse WOODELF does not support GPU yet.
     """
+    if GPU:
+        return False
     if is_background:
         assert background_size is not None, "use_sparse_approach needs the background size in background mode"
         if not isinstance(metric, _SUPPORTED_SPARSE_BACKGROUND_METRICS):
@@ -66,15 +69,7 @@ def use_sparse_approach(depth, metric, is_background, background_size=None):
     return False
 
 
-def _on_cpu(patterns, GPU: bool) -> np.ndarray:
-    """The MN and LTS path-to-s-vectors classes and pd.factorize run on NumPy arrays, so on GPU the patterns are copied
-    to the host"""
-    return cp.asnumpy(patterns) if GPU else patterns
-
-
 def _accumulate(values: Dict, s_matrix: Dict, indices: np.ndarray, GPU: bool):
-    if GPU:
-        indices = cp.asarray(indices)  # the values are CuPy arrays, index them on the GPU
     for feature, s_vec in s_matrix.items():
         s_vec = cp.asarray(s_vec) if GPU else np.ascontiguousarray(s_vec)
         feature_values = s_vec[indices]
@@ -105,10 +100,10 @@ def sparse_background_single_tree(
         leaf_b, background_patterns = next(background_gen)
         # assert leaf_b.index == leaf.index
 
-        inverse, unique_c = pd.factorize(_on_cpu(consumer_patterns, GPU), sort=False)
+        inverse, unique_c = pd.factorize(consumer_patterns, sort=False)
         s_matrix = mn_p2s.get_background_s_matrix(
             features_in_path, unique_c,
-            _on_cpu(background_patterns, GPU), leaf.value, w_neighbor
+            background_patterns, leaf.value, w_neighbor
         )
         _accumulate(values, s_matrix, inverse, GPU)
 
@@ -130,7 +125,7 @@ def sparse_path_dependent_single_tree(
         w_neighbor = leaf.parent.right.value if ignore_right_neighbor(leaf, path, use_neighbor_leaf_trick) else None
         covers = np.array(get_covers_vector(path + [leaf], features_in_path))
 
-        inverse, unique_c = pd.factorize(_on_cpu(consumer_patterns, GPU), sort=False)
+        inverse, unique_c = pd.factorize(consumer_patterns, sort=False)
         s_matrix = lts_p2s.get_path_dependent_s_matrix(
             features_in_path, unique_c, covers, leaf.value, w_neighbor
         )
@@ -176,6 +171,9 @@ def woodelf_sparse(
     are computed through their order 2 CII equivalent, followed by mirroring.
     Path-dependent mode (background_data is None): LTSRecursivePathToSVectors.
     """
+    if GPU and background_data is not None:
+        raise NotImplementedError("Sparse WOODELF does not support GPU with background data yet. Pass GPU=False, or "
+                                  "use woodelf_for_high_depth on GPU.")
     if not model_was_loaded:
         model = load_decision_tree_ensemble_model(model, list(consumer_data.keys()))
 
@@ -262,7 +260,7 @@ def hybrid_woodelf(
         background_size = len(background_data) if isinstance(background_data, pd.DataFrame) else len(next(iter(background_data.values())))
 
     longest_decision_pattern = max(get_max_unique_features_in_path(tree) for tree in model.trees)
-    use_sparse = use_sparse_approach(longest_decision_pattern, metric, is_background, background_size)
+    use_sparse = use_sparse_approach(longest_decision_pattern, metric, is_background, background_size, GPU)
 
     if use_sparse:
         return woodelf_sparse(
