@@ -66,7 +66,15 @@ def use_sparse_approach(depth, metric, is_background, background_size=None):
     return False
 
 
+def _on_cpu(patterns, GPU: bool) -> np.ndarray:
+    """The MN and LTS path-to-s-vectors classes and pd.factorize run on NumPy arrays, so on GPU the patterns are copied
+    to the host"""
+    return cp.asnumpy(patterns) if GPU else patterns
+
+
 def _accumulate(values: Dict, s_matrix: Dict, indices: np.ndarray, GPU: bool):
+    if GPU:
+        indices = cp.asarray(indices)  # the values are CuPy arrays, index them on the GPU
     for feature, s_vec in s_matrix.items():
         s_vec = cp.asarray(s_vec) if GPU else np.ascontiguousarray(s_vec)
         feature_values = s_vec[indices]
@@ -97,10 +105,10 @@ def sparse_background_single_tree(
         leaf_b, background_patterns = next(background_gen)
         # assert leaf_b.index == leaf.index
 
-        inverse, unique_c = pd.factorize(consumer_patterns, sort=False)
+        inverse, unique_c = pd.factorize(_on_cpu(consumer_patterns, GPU), sort=False)
         s_matrix = mn_p2s.get_background_s_matrix(
             features_in_path, unique_c,
-            background_patterns, leaf.value, w_neighbor
+            _on_cpu(background_patterns, GPU), leaf.value, w_neighbor
         )
         _accumulate(values, s_matrix, inverse, GPU)
 
@@ -122,7 +130,7 @@ def sparse_path_dependent_single_tree(
         w_neighbor = leaf.parent.right.value if ignore_right_neighbor(leaf, path, use_neighbor_leaf_trick) else None
         covers = np.array(get_covers_vector(path + [leaf], features_in_path))
 
-        inverse, unique_c = pd.factorize(consumer_patterns, sort=False)
+        inverse, unique_c = pd.factorize(_on_cpu(consumer_patterns, GPU), sort=False)
         s_matrix = lts_p2s.get_path_dependent_s_matrix(
             features_in_path, unique_c, covers, leaf.value, w_neighbor
         )
