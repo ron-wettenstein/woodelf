@@ -46,6 +46,7 @@ def use_sparse_approach(depth, metric, is_background, background_size=None):
     True when sparse WOODELF is expected to be faster than WoodelfHD on trees whose decision patterns are at most
     depth long. In background mode it also depends on the number of background rows: sparse WOODELF pays for every
     pair of distinct consumer and background patterns in a leaf, WoodelfHD pays O(D * 2^D) whatever their number is.
+    The thresholds and the measurements behind them are explained in docs/woodelf_hybrid_thresholds.html.
     """
     if is_background:
         assert background_size is not None, "use_sparse_approach needs the background size in background mode"
