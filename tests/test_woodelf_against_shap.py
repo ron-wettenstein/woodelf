@@ -13,37 +13,37 @@ from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from woodelf.core.cube_metric import ShapleyValues, ShapleyInteractionValues
 from woodelf.simple_woodelf import calculate_background_metric, calculate_path_dependent_metric
-from shared_fixtures_and_utils import testset, trainset, xgb_model, xgb_model_100_trees, \
-    assert_shap_package_is_same_as_woodelf, assert_shap_package_is_same_as_woodelf_on_interaction_values
+from shared_fixtures_and_utils import testset, trainset, xgb_model, assert_shap_package_is_same_as_woodelf, \
+    assert_shap_package_is_same_as_woodelf_on_interaction_values
 
-FIXTURES = [testset, trainset, xgb_model, xgb_model_100_trees]
+FIXTURES = [testset, trainset, xgb_model]
 
 TOLERANCE = 0.00001
 
 
-def test_background_shap_using_shap_package_is_same_as_using_woodelf(trainset, testset, xgb_model_100_trees):
+def test_background_shap_using_shap_package_is_same_as_using_woodelf(trainset, testset, xgb_model):
     start_time = time.time()
-    explainer = shap.TreeExplainer(xgb_model_100_trees, trainset, feature_perturbation='interventional')
+    explainer = shap.TreeExplainer(xgb_model, trainset, feature_perturbation='interventional')
     shap_package_values = explainer.shap_values(testset)
     print("shap took: ", time.time() - start_time)
 
     start_time = time.time()
     woodelf_values = calculate_background_metric(
-        xgb_model_100_trees, testset, trainset, metric=ShapleyValues()
+        xgb_model, testset, trainset, metric=ShapleyValues()
     )
     print("woodelf took: ", time.time() - start_time)
 
     assert_shap_package_is_same_as_woodelf(woodelf_values, shap_package_values, testset, TOLERANCE)
 
 
-def test_path_dependent_shap_using_shap_package_is_same_as_using_woodelf(trainset, testset, xgb_model_100_trees):
+def test_path_dependent_shap_using_shap_package_is_same_as_using_woodelf(trainset, testset, xgb_model):
     start_time = time.time()
-    explainer = shap.TreeExplainer(xgb_model_100_trees)
+    explainer = shap.TreeExplainer(xgb_model)
     shap_package_values = explainer.shap_values(testset)
     print("shap took: ", time.time() - start_time)
 
     start_time = time.time()
-    woodelf_values = calculate_path_dependent_metric(xgb_model_100_trees, testset, metric=ShapleyValues())
+    woodelf_values = calculate_path_dependent_metric(xgb_model, testset, metric=ShapleyValues())
     print("woodelf took: ", time.time() - start_time)
 
     assert_shap_package_is_same_as_woodelf(woodelf_values, shap_package_values, testset, TOLERANCE)
