@@ -171,9 +171,9 @@ def woodelf_sparse(
     are computed through their order 2 CII equivalent, followed by mirroring.
     Path-dependent mode (background_data is None): LTSRecursivePathToSVectors.
     """
-    if GPU and background_data is not None:
-        raise NotImplementedError("Sparse WOODELF does not support GPU with background data yet. Pass GPU=False, or "
-                                  "use woodelf_for_high_depth on GPU.")
+    if GPU:
+        raise NotImplementedError("Sparse WOODELF does not support GPU yet. Pass GPU=False, or use woodelf_for_high_depth "
+                                  "on GPU.")
     if not model_was_loaded:
         model = load_decision_tree_ensemble_model(model, list(consumer_data.keys()))
 
