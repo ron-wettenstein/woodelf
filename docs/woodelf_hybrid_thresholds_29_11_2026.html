@@ -351,16 +351,21 @@ table.rules th, table.rules td { white-space: normal; vertical-align: top; text-
     5.</li>
     <li>With interaction indices (the measurements above, on IEEE-CIS and HIGGS) it was faster in all
     72 settings, 1.03× to 1.39×.</li>
-    <li><strong>On GPU</strong> (measured for <a href="https://github.com/ron-wettenstein/woodelf/pull/29">PR #29</a> on a Tesla T4 on Colab, woodelf at commit 8c90f32): Shapley values and Shapley
-    interaction values, with and without background data, on IEEE-CIS, HIGGS and California Housing,
-    max_depth 6 to 18, from 1,000 rows to all the rows (up to 2,200,000 rows explained
-    and 8,800,000 background rows). It was faster by 5% or more in 106 of 190 settings, within
-    5% in 79, and at most 8% slower in the other 5. Its gain grows with the data:
-    1.08× to 1.31× with all the HIGGS rows.</li>
+    <li><strong>On GPU</strong> it is now always on too, as on CPU (<a href="https://github.com/ron-wettenstein/woodelf/pull/29">PR #29</a>). We measured it on a GPU in
+    190 settings: it was faster or within 5% in 185 of them, and always using it came
+    within 0.4% of the best choice per setting.</li>
   </ul>
-  <div class="stack">
-    <h3>On GPU: the time of each choice</h3>
-    <p class="small">The total time over all 190 GPU settings, that total divided by the total if the faster
+  <details>
+    <summary>The GPU measurements</summary>
+    <div class="stack" style="margin-top:12px">
+    <p class="small">A Tesla T4 on Colab, woodelf at commit 8c90f32: Shapley values and Shapley interaction values,
+    with and without background data, on IEEE-CIS, HIGGS and California Housing, max_depth
+    6 to 18, from 1,000 rows to all the rows (up to 2,200,000 rows explained and
+    8,800,000 background rows). The trick was faster by 5% or more in 106 of 190 settings,
+    within 5% in 79, and at most 8% slower in the other 5. Its gain grows with the
+    data: 1.08× to 1.31× with all the HIGGS rows.</p>
+    <h3>The time of each choice</h3>
+    <p class="small">The total time over all 190 settings, that total divided by the total if the faster
     choice had been made in every setting (1.000× is perfect), and the settings where the choice was more than 5%
     slower than the other one.</p>
     <div class="tablewrap"><table><thead><tr><th>the trick</th><th>total time</th><th>vs. the best choice</th>
@@ -369,13 +374,9 @@ table.rules th, table.rules td { white-space: normal; vertical-align: top; text-
     was faster in 104 of them. The 5 settings where the trick was more than 5% slower are all
     on IEEE-CIS, whose GPU timings were noisier: at max_depth 15, Shapley values with background data gave 0.94×, 1.20×, 0.94× for
     1,000, 10,000 and 100,000 rows.</p>
-  </div>
-  <details>
-    <summary>All GPU measurements</summary>
-    <div class="stack" style="margin-top:12px">
-    <p class="small">Time without the trick ÷ time with it; above 1 the trick is faster. Columns are the max_depth of the
-    model. Each setting ran on the first trees of the model, the same trees with and without the trick (hover a cell for
-    the seconds).</p>
+    <h3>Every setting: time without the trick ÷ time with it</h3>
+    <p class="small">Above 1 the trick is faster. Columns are the max_depth of the model. Each setting ran on the first
+    trees of the model, the same trees with and without the trick (hover a cell for the seconds).</p>
     <div class="tablewrap"><table><thead><tr><th>max_depth</th><th>6</th><th>9*</th><th>12*</th><th>15*</th><th>18*</th></tr></thead><tbody><tr><td>IEEE-CIS · Shapley values · 1,000 rows, m = 1,000</td><td class="good" title="with the trick 0.58 s, without the trick 0.67 s on 10 trees (10 timed), longest decision pattern 6">1.17</td><td class="good" title="with the trick 1.74 s, without the trick 1.90 s on 10 trees (10 timed), longest decision pattern 9">1.09</td><td class="neutral" title="with the trick 4.12 s, without the trick 4.04 s on 10 trees (10 timed), longest decision pattern 12">0.98</td><td class="bad" title="with the trick 8.20 s, without the trick 7.67 s on 10 trees (10 timed), longest decision pattern 15">0.94</td><td class="good" title="with the trick 10.92 s, without the trick 11.61 s on 10 trees (10 timed), longest decision pattern 18">1.06</td></tr>
 <tr><td>IEEE-CIS · Shapley values · 10,000 rows, m = 10,000</td><td class="good" title="with the trick 0.61 s, without the trick 0.71 s on 10 trees (10 timed), longest decision pattern 6">1.16</td><td class="good" title="with the trick 1.78 s, without the trick 2.48 s on 10 trees (10 timed), longest decision pattern 9">1.40</td><td class="good" title="with the trick 3.73 s, without the trick 4.09 s on 10 trees (10 timed), longest decision pattern 12">1.10</td><td class="good" title="with the trick 6.85 s, without the trick 8.20 s on 10 trees (10 timed), longest decision pattern 15">1.20</td><td class="neutral" title="with the trick 11.19 s, without the trick 11.13 s on 10 trees (10 timed), longest decision pattern 18">0.99</td></tr>
 <tr><td>IEEE-CIS · Shapley values · 100,000 rows, m = 100,000</td><td class="good" title="with the trick 0.62 s, without the trick 0.73 s on 10 trees (10 timed), longest decision pattern 6">1.18</td><td class="good" title="with the trick 1.87 s, without the trick 2.03 s on 10 trees (10 timed), longest decision pattern 9">1.08</td><td class="neutral" title="with the trick 4.37 s, without the trick 4.29 s on 10 trees (10 timed), longest decision pattern 12">0.98</td><td class="bad" title="with the trick 7.94 s, without the trick 7.47 s on 10 trees (10 timed), longest decision pattern 15">0.94</td><td class="good" title="with the trick 11.30 s, without the trick 12.06 s on 10 trees (10 timed), longest decision pattern 18">1.07</td></tr>
@@ -427,9 +428,9 @@ table.rules th, table.rules td { white-space: normal; vertical-align: top; text-
     <li><strong>D = 24 and 25 were not timed:</strong> the deepest model has D = 23. Up to the limit, the rule continues
     the measured trend.</li>
     <li><strong>The number of rows explained was fixed</strong> at 10,000 (1,000 for the order-3 index).</li>
-    <li><strong>The switch points were measured on CPU only.</strong> With <code>GPU=True</code>,
-    <code>hybrid_woodelf</code> uses the same thresholds for now. On GPU only the neighbor leaf trick was measured. The
-    switch points can also move with the machine.</li>
+    <li><strong>CPU only.</strong> Sparse WOODELF does not support GPU yet, so with <code>GPU=True</code>
+    <code>hybrid_woodelf</code> always runs WoodelfHD. On GPU only the neighbor leaf trick was measured. The switch
+    points can also move with the machine.</li>
   </ul>
 </section>
 </div>
