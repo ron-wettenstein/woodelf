@@ -72,7 +72,7 @@ def test_path_dependent_shap_iv_using_shap_package_is_same_as_using_woodelf(trai
     (HistGradientBoostingRegressor, dict(max_iter=10,max_depth=6,max_leaf_nodes=None,random_state=42)),
     (GradientBoostingRegressor, dict(n_estimators=10,max_depth=6,random_state=42)),
     (RandomForestRegressor, dict(n_estimators=10,max_depth=6, random_state=42)),
-    (xgb.sklearn.XGBRegressor, dict(n_estimators=10,max_depth=6, random_state=42, learning_rate=0.01)),
+    (xgb.sklearn.XGBRegressor, dict(n_estimators=10,max_depth=6, random_state=42, learning_rate=0.01, n_jobs=1)),
     (ExtraTreesRegressor, dict(n_estimators=10,max_depth=6,random_state=42)),
     (DecisionTreeRegressor, dict(max_depth=6, random_state=42))
 ], ids=["HistGradientBoostingRegressor", "GradientBoostingRegressor",
@@ -116,7 +116,7 @@ def test_woodelf_against_shap_on_sklearn_regressor_model(model_type, params):
     (GradientBoostingClassifier,dict(n_estimators=10, max_depth=6, random_state=42)),
     (ExtraTreesClassifier,dict(n_estimators=10, max_depth=6, random_state=42)),
     (xgb.sklearn.XGBClassifier, dict(n_estimators=10,max_depth=6,random_state=42,learning_rate=0.01,
-        base_score=0.5,eval_metric="logloss",use_label_encoder=False)),
+        base_score=0.5,eval_metric="logloss",use_label_encoder=False, n_jobs=1)),
     (IsolationForest, dict(n_estimators=10,contamination=0.2,random_state=42)),
     (DecisionTreeClassifier,  dict(max_depth=6, random_state=42)),
 ], ids=["HistGradientBoostingClassifier",

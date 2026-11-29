@@ -64,7 +64,7 @@ class ParseModelsTestsBase(ABC):
     def test_load_and_predict_xgboost(self):
         X, y = shap.datasets.california(n_points=100)
         base_score =  0.5
-        model = xgb.train({"learning_rate": 0.01, "base_score": base_score}, xgb.DMatrix(X, label=y), 10)
+        model = xgb.train({"learning_rate": 0.01, "base_score": base_score, "nthread": 1}, xgb.DMatrix(X, label=y), 10)
         tree_ensemble = self.parse(model=model, features=list(X.columns))
         assert_predictions_equal(
             original_pred=model.predict(xgb.DMatrix(X)),
@@ -75,7 +75,7 @@ class ParseModelsTestsBase(ABC):
     def test_load_and_predict_xgboost_classifier(self):
         X, y = shap.datasets.california(n_points=100)
         model = xgb.train(
-            {"learning_rate": 0.01, "base_score": 0.5, "eval_metric": "logloss", "objective": "binary:logistic"},
+            {"learning_rate": 0.01, "base_score": 0.5, "eval_metric": "logloss", "objective": "binary:logistic", "nthread": 1},
             xgb.DMatrix(X, label=(y > 2)), num_boost_round=10)
         tree_ensemble = self.parse(model=model, features=list(X.columns))
         assert_predictions_equal(
@@ -87,7 +87,7 @@ class ParseModelsTestsBase(ABC):
     @pytest.mark.parametrize("model_type, params, base_score_func", [
         (HistGradientBoostingRegressor, dict(max_iter=10,max_depth=6,max_leaf_nodes=None,random_state=42), lambda m: m._baseline_prediction[0][0]),
         (GradientBoostingRegressor, dict(n_estimators=10,max_depth=6,random_state=42), lambda m: m.init_.constant_[0][0]),
-        (xgb.sklearn.XGBRegressor, dict(n_estimators=10,max_depth=6,random_state=42, learning_rate=0.01, base_score=0.5), lambda m: 0.5),
+        (xgb.sklearn.XGBRegressor, dict(n_estimators=10,max_depth=6,random_state=42, learning_rate=0.01, base_score=0.5, n_jobs=1), lambda m: 0.5),
         (ExtraTreesRegressor, dict(n_estimators=10,max_depth=6,random_state=42), lambda m: 0),
         (DecisionTreeRegressor, dict(max_depth=6, random_state=42), lambda m: 0),
         # (AdaBoostRegressor, dict(n_estimators=10, random_state=42), lambda m: 0) TODO
@@ -105,7 +105,7 @@ class ParseModelsTestsBase(ABC):
 
     def test_load_and_predict_lightgbm_regressor(self):
         X, y = shap.datasets.california(n_points=10000)
-        model = lgb.LGBMRegressor(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.01)
+        model = lgb.LGBMRegressor(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.01, n_jobs=1)
         model.fit(X, y)
         base_score = float(model.booster_.dump_model().get("average_output", 0.0))
         tree_ensemble = self.parse(model=model, features=list(X.columns))
@@ -127,7 +127,7 @@ class ParseModelsTestsBase(ABC):
         X, y = make_classification(
             n_samples=5000, n_features=12, n_informative=6, n_redundant=2, n_classes=2, class_sep=1.0, random_state=42,
         )
-        model = lgb.LGBMClassifier(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.01)
+        model = lgb.LGBMClassifier(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.01, n_jobs=1)
         model.fit(X, y)
         base_score = float(model.booster_.dump_model().get("average_output", 0.0))
         X_df = pd.DataFrame(X, columns=[f"x{i}" for i in range(X.shape[1])])
@@ -181,7 +181,7 @@ class ParseModelsTestsBase(ABC):
             xgb.sklearn.XGBClassifier,
             dict(
                 n_estimators=10, max_depth=6, random_state=42, learning_rate=0.01, base_score=0.5,
-                eval_metric="logloss",use_label_encoder=False
+                eval_metric="logloss",use_label_encoder=False, n_jobs=1
             ),
             lambda m, X: logit(m.predict_proba(X)[:, 1]),
             lambda m: 0,
@@ -240,8 +240,8 @@ class TestParseModelsUsingTreelite(ParseModelsTestsBase):
 
 @pytest.mark.parametrize("model_type, params", [
     (xgb.sklearn.XGBClassifier, dict(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.1,
-                                     eval_metric="mlogloss")),
-    (lgb.LGBMClassifier, dict(n_estimators=10, max_depth=6, random_state=42, verbose=-1)),
+                                     eval_metric="mlogloss", n_jobs=1)),
+    (lgb.LGBMClassifier, dict(n_estimators=10, max_depth=6, random_state=42, verbose=-1, n_jobs=1)),
 ], ids=["xgb.sklearn.XGBClassifier", "lgb.LGBMClassifier"])
 @pytest.mark.parametrize("class_index", [0, 1, 2, 3],
                          ids=["class_0", "class_1", "class_2", "class_3"])

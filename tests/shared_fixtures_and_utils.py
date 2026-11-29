@@ -39,6 +39,9 @@ XGB_PARAMS_DEPTH_16_EXTRA_PRUNING["min_child_weight"] = 500
 XGB_PARAMS_DEPTH_16_EXTRA_PRUNING["gamma"] = 3
 XGB_PARAMS_DEPTH_16_EXTRA_PRUNING["lambda"] = 10
 
+# The parameters used for the California housing HistGradientBoostingRegressor (the ones of hgb_model.joblib), for documentation
+CALIFORNIA_HGB_PARAMS = dict(max_iter=100, max_depth=6, max_leaf_nodes=None, random_state=42)
+
 
 def train_xgboost_model(X_train, y_train, params, num_rounds=100):
     train_dmatrix = xgb.DMatrix(X_train, label=y_train)
@@ -67,6 +70,11 @@ def xgb_model() -> xgb.Booster:
 @pytest.fixture
 def hist_gradient_boosting_model() -> HistGradientBoostingRegressor:
     return joblib.load(os.path.join(RESOURCES_PATH, "hgb_model.joblib"))
+
+@pytest.fixture
+def california_hist_gradient_boosting_model() -> HistGradientBoostingRegressor:
+    # Trained with CALIFORNIA_HGB_PARAMS on the first 1000 rows of shap.datasets.california(n_points=1100)
+    return joblib.load(os.path.join(RESOURCES_PATH, "california_hgb_model.joblib"))
 
 @pytest.fixture
 def xgb_model_depth_16() -> xgb.Booster:

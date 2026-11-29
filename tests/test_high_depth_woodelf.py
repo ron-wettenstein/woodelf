@@ -281,10 +281,10 @@ def test_single_leaf_tree(trainset, testset):
     (HistGradientBoostingRegressor, dict(max_iter=10,max_depth=6,max_leaf_nodes=None,random_state=42)),
     (GradientBoostingRegressor, dict(n_estimators=10,max_depth=6,random_state=42)),
     (RandomForestRegressor, dict(n_estimators=10,max_depth=6, random_state=42)),
-    (xgb.sklearn.XGBRegressor, dict(n_estimators=10,max_depth=6, random_state=42, learning_rate=0.01)),
+    (xgb.sklearn.XGBRegressor, dict(n_estimators=10,max_depth=6, random_state=42, learning_rate=0.01, n_jobs=1)),
     (ExtraTreesRegressor, dict(n_estimators=10,max_depth=6,random_state=42)),
     (DecisionTreeRegressor, dict(max_depth=6, random_state=42)),
-    (lgb.LGBMRegressor, dict(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.01))
+    (lgb.LGBMRegressor, dict(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.01, n_jobs=1))
 ], ids=["HistGradientBoostingRegressor", "GradientBoostingRegressor",
         "RandomForestRegressor", "xgb.sklearn.XGBRegressor", "ExtraTreesRegressor", "DecisionTreeRegressor", "LGBMRegressor"])
 def test_woodelf_high_depths_against_shap_on_sklearn_regressor_model(model_type, params):
@@ -327,10 +327,10 @@ def test_woodelf_high_depths_against_shap_on_sklearn_regressor_model(model_type,
     (ExtraTreesClassifier,dict(n_estimators=10, max_depth=6, random_state=42)),
     (RandomForestClassifier, dict(n_estimators=10,max_depth=6, random_state=42)),
     (xgb.sklearn.XGBClassifier, dict(n_estimators=10,max_depth=6,random_state=42,learning_rate=0.01,
-        base_score=0.5,eval_metric="logloss",use_label_encoder=False)),
+        base_score=0.5,eval_metric="logloss",use_label_encoder=False, n_jobs=1)),
     (IsolationForest, dict(n_estimators=10,contamination=0.2,random_state=42)),
     (DecisionTreeClassifier,  dict(max_depth=6, random_state=42)),
-    (lgb.LGBMClassifier, dict(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.01)),
+    (lgb.LGBMClassifier, dict(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.01, n_jobs=1)),
 ], ids=["HistGradientBoostingClassifier",
         "GradientBoostingClassifier",
         "ExtraTreesClassifier",
@@ -388,8 +388,8 @@ def test_woodelf_high_depths_against_shap_on_sklearn_classifier_model(model_type
     (RandomForestClassifier, dict(n_estimators=10, max_depth=6, random_state=42)),
     (DecisionTreeClassifier, dict(max_depth=6, random_state=42)),
     (xgb.sklearn.XGBClassifier, dict(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.1,
-                                     eval_metric="mlogloss")),
-    (lgb.LGBMClassifier, dict(n_estimators=10, max_depth=6, random_state=42, verbose=-1)),
+                                     eval_metric="mlogloss", n_jobs=1)),
+    (lgb.LGBMClassifier, dict(n_estimators=10, max_depth=6, random_state=42, verbose=-1, n_jobs=1)),
 ], ids=["ExtraTreesClassifier", "RandomForestClassifier", "DecisionTreeClassifier",
         "xgb.sklearn.XGBClassifier", "lgb.LGBMClassifier"])
 @pytest.mark.parametrize("class_index", [0, 1, 2, 3],
@@ -448,7 +448,7 @@ def test_v2cii_matches_v1(trainset, testset, xgb_model, metric, path_dependent):
     trainset = trainset if not path_dependent else None
     testset = testset.head(200)
     model_obj = load_decision_tree_ensemble_model(xgb_model, list(testset.columns))
-    model_obj = DecisionTreesEnsemble(model_obj.trees[:3]) # the first 3 of the 100 trees, to keep the test short
+    model_obj = DecisionTreesEnsemble(model_obj.trees[:3]) # the first 3 of the 10 trees, to keep the test short
     v1_values = woodelf_for_high_depth(
         model_obj, testset, trainset, metric=metric, model_was_loaded=True,
         path_to_matrices_calculator=HighDepthWoodelfV1PathToSVectors(metric=metric, max_depth=model_obj.max_depth)

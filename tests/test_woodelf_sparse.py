@@ -274,7 +274,7 @@ def test_fsii_fbii_and_stii_match_the_ones_rebuilt_from_the_mobius_coefficients(
     X, y = make_classification(n_samples=100, n_features=12, n_informative=6, n_redundant=2, n_classes=2, class_sep=1.0, random_state=42)
 
     model = xgb.sklearn.XGBClassifier(n_estimators=10, max_depth=6, random_state=42, learning_rate=0.01,
-        base_score=0.5, eval_metric="logloss", use_label_encoder=False)
+        base_score=0.5, eval_metric="logloss", use_label_encoder=False, n_jobs=1)
     model.fit(X, y)
 
     features = [f"x{i}" for i in range(X.shape[1])]
