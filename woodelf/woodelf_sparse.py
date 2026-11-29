@@ -29,7 +29,7 @@ except ModuleNotFoundError:
     IMPORTED_CP = False
 
 # The thresholds were benchmarked on a Colab CPU against woodelf main 8c90f32 (WoodelfHD v2 and v2 CII), see
-# docs/woodelf_hybrid_thresholds.html
+# docs/woodelf_hybrid_thresholds_29_11_2026.html
 _MAX_DEPTH_FOR_HIGH_WOODELF = 25  # deeper, WoodelfHD's O(2^D) vectors per leaf take gigabytes
 _HIGH_WOODELF_VALUES_DEPTH_OFFSET = 9  # values: sparse WOODELF once depth > 9 + log2(background rows)
 _HIGH_WOODELF_INTERACTIONS_DEPTH_OFFSET = 15  # interaction values and CII metrics: once depth > 15 + log2(background rows)
@@ -46,7 +46,7 @@ def use_sparse_approach(depth, metric, is_background, background_size=None):
     True when sparse WOODELF is expected to be faster than WoodelfHD on trees whose decision patterns are at most
     depth long. In background mode it also depends on the number of background rows: sparse WOODELF pays for every
     pair of distinct consumer and background patterns in a leaf, WoodelfHD pays O(D * 2^D) whatever their number is.
-    The thresholds and the measurements behind them are explained in docs/woodelf_hybrid_thresholds.html.
+    The thresholds and the measurements behind them are explained in docs/woodelf_hybrid_thresholds_29_11_2026.html.
     """
     if is_background:
         assert background_size is not None, "use_sparse_approach needs the background size in background mode"
