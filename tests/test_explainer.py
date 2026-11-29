@@ -152,10 +152,10 @@ def test_expected_value_property(trainset, testset, xgb_model):
     assert abs(explainer.expected_value - woodelf_explainer.expected_value) < TOLERANCE
 
 
-def test_additivity(trainset, testset, xgb_model):
-    prediction = xgb_model.predict(xgb.DMatrix(testset))
+def test_additivity(trainset, testset, xgb_model_100_trees):
+    prediction = xgb_model_100_trees.predict(xgb.DMatrix(testset))
 
-    bg_explainer = WoodelfExplainer(xgb_model, trainset)
+    bg_explainer = WoodelfExplainer(xgb_model_100_trees, trainset)
     background_shap = bg_explainer.shap_values(testset)
 
     additivity_result = background_shap.sum(axis=1) + bg_explainer.expected_value
