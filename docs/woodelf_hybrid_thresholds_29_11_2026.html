@@ -127,12 +127,12 @@ table.rules th, table.rules td { white-space: normal; vertical-align: top; text-
 <body>
 <div class="page">
 <header>
-  <div class="eyebrow">woodelf · measured November 2026 · <a href="https://github.com/ron-wettenstein/woodelf/pull/23">PR #23</a></div>
+  <div class="eyebrow">woodelf · measured November 2026 · <a href="https://github.com/ron-wettenstein/woodelf/pull/23">PR #23</a> · <a href="https://github.com/ron-wettenstein/woodelf/pull/29">PR #29</a></div>
   <h1>How hybrid WOODELF picks an algorithm</h1>
   <p class="lede"><code>hybrid_woodelf</code>, which <code>WoodelfExplainer</code> uses on CPU, computes the same values
   with one of two algorithms, WoodelfHD or sparse WOODELF. Which one is faster depends on how deep the trees are, on the
   metric, and on how much background data you pass. This page explains the rule it uses and shows the measurements
-  behind it. The code is in <a href="https://github.com/ron-wettenstein/woodelf/pull/23">PR #23</a>.</p>
+  behind it. The code is in <a href="https://github.com/ron-wettenstein/woodelf/pull/23">PR #23</a>, and keeping the neighbor leaf trick on for GPU too in <a href="https://github.com/ron-wettenstein/woodelf/pull/29">PR #29</a>.</p>
 </header>
 
 <section id="summary">
@@ -351,7 +351,7 @@ table.rules th, table.rules td { white-space: normal; vertical-align: top; text-
     5.</li>
     <li>With interaction indices (the measurements above, on IEEE-CIS and HIGGS) it was faster in all
     72 settings, 1.03× to 1.39×.</li>
-    <li><strong>On GPU</strong> (a Tesla T4 on Colab, woodelf at commit 8c90f32): Shapley values and Shapley
+    <li><strong>On GPU</strong> (measured for <a href="https://github.com/ron-wettenstein/woodelf/pull/29">PR #29</a> on a Tesla T4 on Colab, woodelf at commit 8c90f32): Shapley values and Shapley
     interaction values, with and without background data, on IEEE-CIS, HIGGS and California Housing,
     max_depth 6 to 18, from 1,000 rows to all the rows (up to 2,200,000 rows explained
     and 8,800,000 background rows). It was faster by 5% or more in 106 of 190 settings, within
