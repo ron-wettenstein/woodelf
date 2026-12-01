@@ -17,7 +17,7 @@ from woodelf.core.path_to_s_vectors.woodelfhd_v2_p2s import HighDepthWoodelfV2Ca
 from woodelf.core.trees.decision_trees_ensemble import DecisionTreeNode
 from woodelf.core.trees.parse_models import load_decision_tree_ensemble_model
 from woodelf.core.utils import get_unique_features_in_path, get_covers_vector, consumer_and_background_to_dict, \
-    get_max_unique_features_in_path, add_at_patterns
+    get_max_unique_features_in_path, fetch_and_add_contributions
 from woodelf.high_depth_woodelf import woodelf_for_high_depth
 from woodelf.simple_woodelf import fill_mirror_pairs
 
@@ -72,10 +72,7 @@ def use_sparse_approach(depth, metric, is_background, background_size=None, GPU=
 def _accumulate(values: Dict, s_matrix: Dict, indices: np.ndarray, GPU: bool):
     for feature, s_vec in s_matrix.items():
         s_vec = cp.asarray(s_vec) if GPU else np.ascontiguousarray(s_vec)
-        if feature not in values:
-            values[feature] = s_vec[indices]
-        else:
-            add_at_patterns(values[feature], s_vec, indices)
+        fetch_and_add_contributions(values, feature, s_vec, indices)
 
 
 def sparse_background_single_tree(
