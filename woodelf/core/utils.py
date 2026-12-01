@@ -56,6 +56,32 @@ def bitwise_count_fallback(x: np.ndarray) -> np.ndarray:
     return counts
 
 
+# fetch_and_add_contributions reads the consumers in chunks of CONSUMERS_CHUNK_SIZE, so the arrays of a chunk stay in the
+# cache. Benchmarked
+CONSUMERS_CHUNK_SIZE = 2 ** 14
+
+
+def fetch_and_add_contributions(
+    values: Dict[Any, np.ndarray], key: Any, s_vector: np.ndarray, patterns: np.ndarray
+) -> None:
+    """
+    Fetches the contribution of every consumer from the s vector of a leaf (s_vector[patterns]) and adds it to
+    values[key], in place. A key that is not in values yet gets the contributions as its values.
+    With more than CONSUMERS_CHUNK_SIZE consumers the addition is done in chunks of CONSUMERS_CHUNK_SIZE consumers:
+    s_vector[patterns] is a new array, and a large one costs more to allocate (for every feature of every leaf) and to
+    read back for the addition than the indexing itself. The array of a chunk is small and stays in the cache.
+    CuPy arrays are added at once.
+    """
+    if key not in values:
+        values[key] = s_vector[patterns] # a new array (not s_vector, which the caller may reuse), so it can be stored as is
+    elif len(patterns) <= CONSUMERS_CHUNK_SIZE or not isinstance(values[key], np.ndarray):
+        values[key] += s_vector[patterns]
+    else:
+        key_values = values[key]
+        for start in range(0, len(patterns), CONSUMERS_CHUNK_SIZE):
+            key_values[start:start + CONSUMERS_CHUNK_SIZE] += s_vector[patterns[start:start + CONSUMERS_CHUNK_SIZE]]
+
+
 def get_unique_features_in_path(path: List[DecisionTreeNode]):
     unique_features_in_path = []
     for n in path:
