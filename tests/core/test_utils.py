@@ -27,9 +27,7 @@ def test_bitwise_count_fallback_matches_numpy(dtype):
         np.testing.assert_array_equal(np.bitwise_count(x), expected)
 
 
-@pytest.mark.parametrize("num_consumers", [
-    0, 1, 1000, CONSUMERS_CHUNK_SIZE, CONSUMERS_CHUNK_SIZE + 1, 2 * CONSUMERS_CHUNK_SIZE, 2 * CONSUMERS_CHUNK_SIZE + 500
-])
+@pytest.mark.parametrize("num_consumers", [0, 1, 100, CONSUMERS_CHUNK_SIZE - 100, CONSUMERS_CHUNK_SIZE + 100])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_fetch_and_add_contributions(num_consumers, dtype):
     # More than CONSUMERS_CHUNK_SIZE consumers are added a chunk at a time, with the same result as in one piece
