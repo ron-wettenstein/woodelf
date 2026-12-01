@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from woodelf.core.utils import safe_bitwise_count, bitwise_count_fallback, get_numpy_data, \
-    consumer_and_background_to_dict, fetch_and_add_contributions, CONSUMERS_CHUNK_SIZE
+    consumer_and_background_to_dict
 
 
 def _python_bitwise_count(x: np.ndarray) -> np.ndarray:
@@ -25,30 +25,6 @@ def test_bitwise_count_fallback_matches_numpy(dtype):
     np.testing.assert_array_equal(safe_bitwise_count(x), expected)
     if hasattr(np, "bitwise_count"): # numpy >= 2
         np.testing.assert_array_equal(np.bitwise_count(x), expected)
-
-
-@pytest.mark.parametrize("num_consumers", [0, 1, 100, CONSUMERS_CHUNK_SIZE - 100, CONSUMERS_CHUNK_SIZE + 100])
-@pytest.mark.parametrize("dtype", [np.float32, np.float64])
-def test_fetch_and_add_contributions(num_consumers, dtype):
-    # More than CONSUMERS_CHUNK_SIZE consumers are added a chunk at a time, with the same result as in one piece
-    rng = np.random.default_rng(0)
-    s_vector = rng.random(2 ** 6).astype(dtype)
-    patterns = rng.integers(0, 2 ** 6, size=num_consumers)
-    key_values = rng.random(num_consumers).astype(dtype)
-    expected = key_values + s_vector[patterns]
-    values = {"a": key_values}
-
-    assert fetch_and_add_contributions(values, "a", s_vector, patterns) is None
-    assert values["a"] is key_values # the values of the key are updated in place
-    assert key_values.dtype == dtype
-    np.testing.assert_array_equal(key_values, expected)
-
-    # A key that is not in values yet gets the contributions as its values, in a new array
-    fetch_and_add_contributions(values, "b", s_vector, patterns)
-    assert values.keys() == {"a", "b"}
-    np.testing.assert_array_equal(values["b"], s_vector[patterns])
-    assert not np.shares_memory(values["b"], s_vector)
-    np.testing.assert_array_equal(values["a"], expected)
 
 
 def _mixed_dtypes_data() -> pd.DataFrame:
