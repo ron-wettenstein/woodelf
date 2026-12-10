@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.8"
 license = { file = "LICENSE" }
 authors = [
-  { name = "Ron Wettenstein", email = "ron-wettenstein@gmail.com" }
+  { name = "Ron Wettenstein", email = "ron.wettenstein@gmail.com" }
 ]
 dependencies = [
     "numpy",
