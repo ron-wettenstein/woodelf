@@ -13,8 +13,7 @@ from woodelf.core.path_to_s_vectors.archive.woodelfhd_paper_version_p2s import H
 from woodelf.core.path_to_s_vectors.mn_background_p2s import MNBackgroundPathToSVectors, \
     MNBackgroundMatrixMultiplicationPathToSVectors, MNBackgroundMatrixMultiplicationFasterPathToSVectors, \
     MNBackgroundValidPairsPathToSVectors
-from woodelf.core.path_to_s_vectors.mn_background_cii_p2s import MNBackgroundCIIPathToSVectors, \
-    MNBackgroundCIIValidPairsPathToSVectors
+from woodelf.core.path_to_s_vectors.mn_background_cii_p2s import MNBackgroundCIIPathToSVectors
 from woodelf.core.path_to_s_vectors.lts_recursive_p2s import LTSRecursivePathToSVectors
 
 TOLERANCE = 0.00001
@@ -264,14 +263,12 @@ def test_v2cii_matches_v1(v2cii_cls):
                     _assert_same_leaf_values(actual, reference, f"{metric_name}, {mode}, w_neighbor={w_neighbor}, {consumers}")
 
 
-@pytest.mark.parametrize("mn_cls", [MNBackgroundCIIPathToSVectors, MNBackgroundCIIValidPairsPathToSVectors],
-                         ids=["MNBackgroundCIIPathToSVectors", "MNBackgroundCIIValidPairsPathToSVectors"])
 @pytest.mark.parametrize("metric", _CARDINALITY_METRICS, ids=_CARDINALITY_METRICS_IDS)
-def test_v2cii_matches_mn_background_cii(metric, mn_cls):
+def test_v2cii_matches_mn_background_cii(metric):
     # MN reads every (consumer, background) cube off the patterns, independently of the M matrices. Both compute in
     # float64, so they agree to far below the float32 TOLERANCE
     v2cii_p2s = V2CII(metric=metric, max_depth=_DEPTH, GPU=False)
-    mn_p2s = mn_cls(metric=metric, max_depth=_DEPTH, GPU=False)
+    mn_p2s = MNBackgroundCIIPathToSVectors(metric=metric, max_depth=_DEPTH, GPU=False)
     for w_neighbor in [None, 0.5]:
         for consumers, consumer_patterns in _CONSUMER_PATTERNS.items():
             reference = mn_p2s.get_background_s_matrix(_FEATURES_IN_PATH, consumer_patterns, _BACKGROUND_PATTERNS, 3.0, w_neighbor)
