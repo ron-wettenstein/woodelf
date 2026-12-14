@@ -1,10 +1,11 @@
 from typing import List, Dict, Tuple
 
 import numpy as np
+import scipy.sparse
 
 from woodelf.core.cube_metric import CubeMetric
 from woodelf.core.path_to_s_vectors.base_p2s import PathToSVectors
-from woodelf.core.utils import bits_matrix, safe_bitwise_count
+from woodelf.core.utils import bits_matrix, neg_bits_matrix, safe_bitwise_count
 
 
 class MNBackgroundPathToSVectors(PathToSVectors):
@@ -242,3 +243,52 @@ class MNBackgroundMatrixMultiplicationFasterPathToSVectors(MNBackgroundMatrixMul
         BNW = weighted_b_bits @ neg_contributions.T                    # (D, batch)
         total_pos = pos_contributions @ b_freqs                        # (batch,)
         return (BNW + c_bits * (total_pos - BPW - BNW)) * w           # (D, batch)
+
+
+class MNBackgroundValidPairsPathToSVectors(MNBackgroundMatrixMultiplicationFasterPathToSVectors):
+    """
+    MNBackgroundPathToSVectors computed on the valid pairs only, with one sparse matrix multiplication. A (consumer,
+    background) pair is valid when every bit is 1 in the consumer or in the background, and on deep paths only a few
+    percent of the pairs are. The other classes compute (batch, U_b) arrays over all the pairs, this class keeps only
+    the boolean valid at (batch, U_b) and holds the contributions of the valid pairs in a sparse (batch, U_b) matrix.
+    """
+
+    def _compute_s_batch(
+        self, consumer_batch: np.ndarray, unique_b: np.ndarray,
+        b_freqs: np.ndarray, D: int, w: float
+    ) -> np.ndarray:
+        """
+        In a valid pair every bit is 1 in the consumer or in the background, so feature d of a valid pair (c, b) is:
+        1. A negative literal when c_bits[d,c] = 0, since b_bits[d,b] is then 1. This holds in every valid pair of c:
+               s[d,c] = total_neg[c] = sum_b[ neg_contributions[c,b] * b_freqs[b] ]
+        2. A positive literal when c_bits[d,c] = 1 and b_bits[d,b] = 0, and not a literal when both are 1:
+               s[d,c] = sum_b[ pos_contributions[c,b] * b_freqs[b] * (1 - b_bits[d,b]) ]
+           which is the sparse matrix multiplication pos_contributions @ (b_freqs * (1 - b_bits)).T
+        So it is one matrix multiplication instead of the two of the parent class (BPW and BNW), with no subtraction.
+        pos_contributions and neg_contributions are read for the valid pairs only, as in the parent class with one key.
+        """
+        valid = (consumer_batch[:, None] | unique_b[None, :]) == ((1 << D) - 1)  # (batch, U_b)
+        valid_pairs = np.flatnonzero(valid)                                      # (pairs,), positions in the flattened valid
+        # The positions of the consumer (in the batch) and of the background (in unique_b) of every valid pair
+        valid_consumers, valid_backgrounds = np.divmod(valid_pairs, len(unique_b))  # (pairs,) each
+        # The valid pairs are ordered by consumer, so the row of consumer c in the sparse matrix starts after the valid
+        # pairs of the consumers before it
+        pairs_per_consumer = np.bincount(valid_consumers, minlength=len(consumer_batch))  # (batch,)
+        row_starts = np.concatenate(([0], np.cumsum(pairs_per_consumer)))               # (batch + 1,)
+
+        # As in the parent class: p = D - popcount(b) and n = D - popcount(c) in a valid pair, and one key for both tables
+        p_keys = (D - safe_bitwise_count(unique_b).astype(np.intp)) * self.key_stride   # (U_b,)
+        n_keys = D - safe_bitwise_count(consumer_batch).astype(np.intp)                 # (batch,)
+        key = p_keys[valid_backgrounds] + n_keys[valid_consumers]                       # (pairs,)
+
+        pos_contributions = scipy.sparse.csr_matrix(
+            (self.pos_contributions_by_key[key], valid_backgrounds, row_starts), shape=valid.shape
+        )                                                                               # (batch, U_b), the valid pairs only
+        total_neg = np.bincount(
+            valid_consumers, weights=self.neg_contributions_by_key[key] * b_freqs[valid_backgrounds],
+            minlength=len(consumer_batch)
+        )                                                                               # (batch,)
+
+        weighted_b_zeros = np.ascontiguousarray((neg_bits_matrix(unique_b, D) * b_freqs).T)  # (U_b, D), b_freqs * (1 - b_bits)
+        positive = (pos_contributions @ weighted_b_zeros).T                             # (D, batch)
+        return np.where(bits_matrix(consumer_batch, D), positive, total_neg) * w        # (D, batch)

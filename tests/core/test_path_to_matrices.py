@@ -11,7 +11,8 @@ from woodelf.core.path_to_s_vectors.woodelfhd_v2_p2s import HighDepthWoodelfV2Pa
 from woodelf.core.path_to_s_vectors.archive.woodelfhd_paper_version_p2s import HighDepthWoodelfPaperVersionPathToSVectors, \
     HighDepthWoodelfOriginalVersionPathToSVectors
 from woodelf.core.path_to_s_vectors.mn_background_p2s import MNBackgroundPathToSVectors, \
-    MNBackgroundMatrixMultiplicationPathToSVectors, MNBackgroundMatrixMultiplicationFasterPathToSVectors
+    MNBackgroundMatrixMultiplicationPathToSVectors, MNBackgroundMatrixMultiplicationFasterPathToSVectors, \
+    MNBackgroundValidPairsPathToSVectors
 from woodelf.core.path_to_s_vectors.mn_background_cii_p2s import MNBackgroundCIIPathToSVectors
 from woodelf.core.path_to_s_vectors.lts_recursive_p2s import LTSRecursivePathToSVectors
 
@@ -98,6 +99,7 @@ _P2S_PAIRS = [
     (HighDepthWoodelfV2PathToSVectors, MNBackgroundPathToSVectors),
     (MNBackgroundPathToSVectors, MNBackgroundMatrixMultiplicationPathToSVectors),
     (MNBackgroundPathToSVectors, MNBackgroundMatrixMultiplicationFasterPathToSVectors),
+    (MNBackgroundPathToSVectors, MNBackgroundValidPairsPathToSVectors),
     (HighDepthWoodelfV2PathToSVectors, LTSRecursivePathToSVectors),
     (HighDepthWoodelfV1PathToSVectors, SimpleWoodelfPathToSVectors),
     (HighDepthWoodelfV1PathToSVectors, HighDepthWoodelfOriginalVersionPathToSVectors),
@@ -169,6 +171,27 @@ def test_p2s_classes_are_equivalent(reference_cls, candidate_cls):
             reference = _leaf_consumer_values(reference_p2s, mode, consumer_patterns, w, w_neighbor)
             actual = _leaf_consumer_values(candidate_p2s, mode, consumer_patterns, w, w_neighbor)
             _assert_same_leaf_values(actual, reference, f"{case}, w={w}")
+
+
+@pytest.mark.parametrize("metric_cls", [ShapleyValues, BanzhafValues], ids=["ShapleyValues", "BanzhafValues"])
+def test_mn_valid_pairs_with_few_or_no_valid_pairs(metric_cls):
+    # A (consumer, background) pair is valid when every bit is 1 in the consumer or in the background. The sparse matrix
+    # holds the valid pairs only, so consumers without valid pairs have empty rows, and a leaf can have no valid pairs
+    valid_pairs_p2s = MNBackgroundValidPairsPathToSVectors(metric=metric_cls(), max_depth=_DEPTH)
+    reference_p2s = MNBackgroundPathToSVectors(metric=metric_cls(), max_depth=_DEPTH)
+    all_ones = 2 ** _DEPTH - 1
+    single_bit_patterns = 1 << np.arange(_DEPTH)
+    for name, background_patterns in [
+        # A single bit background is valid with 2 of the 64 consumers and the all zeros one with 1: 13 of 448 pairs
+        ("few valid pairs", np.concatenate([single_bit_patterns, [0, 0, 0]])),
+        # The background with every bit on is valid with all the 64 consumers: 77 of 512 pairs
+        ("many valid pairs", np.concatenate([single_bit_patterns, [0, all_ones, all_ones]])),
+        ("no valid pairs", np.array([0, 0])),
+    ]:
+        consumer_patterns = _ALL_PATTERNS[:-1] if name == "no valid pairs" else _ALL_PATTERNS # without the all ones consumer
+        actual = valid_pairs_p2s.get_background_s_matrix(_FEATURES_IN_PATH, consumer_patterns, background_patterns, 3.0)
+        reference = reference_p2s.get_background_s_matrix(_FEATURES_IN_PATH, consumer_patterns, background_patterns, 3.0)
+        _assert_same_leaf_values(actual, reference, name, tolerance=1e-12)
 
 
 @pytest.mark.parametrize("p2s_cls", [HighDepthWoodelfV1PathToSVectors, HighDepthWoodelfV2PathToSVectors])
