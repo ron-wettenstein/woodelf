@@ -12,7 +12,7 @@ from woodelf.core.path_to_s_vectors.archive.woodelfhd_paper_version_p2s import H
     HighDepthWoodelfOriginalVersionPathToSVectors
 from woodelf.core.path_to_s_vectors.mn_background_p2s import MNBackgroundPathToSVectors, \
     MNBackgroundMatrixMultiplicationPathToSVectors, MNBackgroundMatrixMultiplicationFasterPathToSVectors, \
-    MNBackgroundValidPairsPathToSVectors
+    MNBackgroundSparseMultiplicationPathToSVectors
 from woodelf.core.path_to_s_vectors.mn_background_cii_p2s import MNBackgroundCIIPathToSVectors
 from woodelf.core.path_to_s_vectors.lts_recursive_p2s import LTSRecursivePathToSVectors
 
@@ -60,16 +60,6 @@ class V2CIIDynamicProgrammingInBatchesOfOne(V2CIIDynamicProgramming):
     SUBSETS_BATCH_ELEMENTS = 1
 
 
-class MNBackgroundAlwaysValidPairsPathToSVectors(MNBackgroundValidPairsPathToSVectors):
-    """Computes on the valid pairs only, whatever their share of the pairs is."""
-    MAX_VALID_PAIRS_RATIO = 1.0
-
-
-class MNBackgroundValidPairsFallbackPathToSVectors(MNBackgroundValidPairsPathToSVectors):
-    """Falls back to the matrix multiplications of the parent class whenever any pair is valid."""
-    MAX_VALID_PAIRS_RATIO = 0.0
-
-
 # Shared test fixtures for the p2s equivalence tests.
 # Depth 6 gives 64 unique patterns — small enough to enumerate all of them,
 # which is required so the sparse methods (MN, LTS) and the dense HighDepth method
@@ -109,11 +99,7 @@ _P2S_PAIRS = [
     (HighDepthWoodelfV2PathToSVectors, MNBackgroundPathToSVectors),
     (MNBackgroundPathToSVectors, MNBackgroundMatrixMultiplicationPathToSVectors),
     (MNBackgroundPathToSVectors, MNBackgroundMatrixMultiplicationFasterPathToSVectors),
-    # MNBackgroundValidPairsPathToSVectors has two ways to compute a leaf (see MAX_VALID_PAIRS_RATIO), its two variants
-    # above force each of them
-    (MNBackgroundPathToSVectors, MNBackgroundValidPairsPathToSVectors),
-    (MNBackgroundPathToSVectors, MNBackgroundAlwaysValidPairsPathToSVectors),
-    (MNBackgroundPathToSVectors, MNBackgroundValidPairsFallbackPathToSVectors),
+    (MNBackgroundPathToSVectors, MNBackgroundSparseMultiplicationPathToSVectors),
     (HighDepthWoodelfV2PathToSVectors, LTSRecursivePathToSVectors),
     (HighDepthWoodelfV1PathToSVectors, SimpleWoodelfPathToSVectors),
     (HighDepthWoodelfV1PathToSVectors, HighDepthWoodelfOriginalVersionPathToSVectors),
@@ -188,33 +174,22 @@ def test_p2s_classes_are_equivalent(reference_cls, candidate_cls):
 
 
 @pytest.mark.parametrize("metric_cls", [ShapleyValues, BanzhafValues], ids=["ShapleyValues", "BanzhafValues"])
-def test_mn_valid_pairs_picks_its_way_by_the_share_of_valid_pairs(monkeypatch, metric_cls):
-    # A (consumer, background) pair is valid when every bit is 1 in the consumer or in the background. With few valid
-    # pairs only they are computed, with many the matrix multiplications of the parent class are used
-    parent_cls = MNBackgroundMatrixMultiplicationFasterPathToSVectors
-    parent_compute_s_batch = parent_cls._compute_s_batch
-    parent_calls = []
-
-    def counting_compute_s_batch(self, *args):
-        parent_calls.append(args)
-        return parent_compute_s_batch(self, *args)
-
-    monkeypatch.setattr(parent_cls, "_compute_s_batch", counting_compute_s_batch)
-    valid_pairs_p2s = MNBackgroundValidPairsPathToSVectors(metric=metric_cls(), max_depth=_DEPTH)
+def test_mn_sparse_multiplication_with_few_or_no_valid_pairs(metric_cls):
+    # A (consumer, background) pair is valid when every bit is 1 in the consumer or in the background. The sparse matrix
+    # holds the valid pairs only, so consumers without valid pairs have empty rows, and a leaf can have no valid pairs
+    sparse_p2s = MNBackgroundSparseMultiplicationPathToSVectors(metric=metric_cls(), max_depth=_DEPTH)
     reference_p2s = MNBackgroundPathToSVectors(metric=metric_cls(), max_depth=_DEPTH)
     all_ones = 2 ** _DEPTH - 1
     single_bit_patterns = 1 << np.arange(_DEPTH)
-    for name, background_patterns, expected_parent_calls in [
+    for name, background_patterns in [
         # A single bit background is valid with 2 of the 64 consumers and the all zeros one with 1: 13 of 448 pairs
-        ("few valid pairs", np.concatenate([single_bit_patterns, [0, 0, 0]]), 0),
+        ("few valid pairs", np.concatenate([single_bit_patterns, [0, 0, 0]])),
         # The background with every bit on is valid with all the 64 consumers: 77 of 512 pairs
-        ("many valid pairs", np.concatenate([single_bit_patterns, [0, all_ones, all_ones]]), 1),
-        ("no valid pairs", np.array([0, 0]), 0),
+        ("many valid pairs", np.concatenate([single_bit_patterns, [0, all_ones, all_ones]])),
+        ("no valid pairs", np.array([0, 0])),
     ]:
-        del parent_calls[:]
         consumer_patterns = _ALL_PATTERNS[:-1] if name == "no valid pairs" else _ALL_PATTERNS # without the all ones consumer
-        actual = valid_pairs_p2s.get_background_s_matrix(_FEATURES_IN_PATH, consumer_patterns, background_patterns, 3.0)
-        assert len(parent_calls) == expected_parent_calls, name
+        actual = sparse_p2s.get_background_s_matrix(_FEATURES_IN_PATH, consumer_patterns, background_patterns, 3.0)
         reference = reference_p2s.get_background_s_matrix(_FEATURES_IN_PATH, consumer_patterns, background_patterns, 3.0)
         _assert_same_leaf_values(actual, reference, name, tolerance=1e-12)
 
