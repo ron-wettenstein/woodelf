@@ -12,9 +12,9 @@ from woodelf.core.path_to_s_vectors.archive.woodelfhd_paper_version_p2s import H
     HighDepthWoodelfOriginalVersionPathToSVectors
 from woodelf.core.path_to_s_vectors.mn_background_p2s import MNBackgroundPathToSVectors, \
     MNBackgroundMatrixMultiplicationPathToSVectors, MNBackgroundMatrixMultiplicationFasterPathToSVectors, \
-    MNBackgroundSparseMultiplicationPathToSVectors
+    MNBackgroundValidPairsPathToSVectors
 from woodelf.core.path_to_s_vectors.mn_background_cii_p2s import MNBackgroundCIIPathToSVectors, \
-    MNBackgroundCIISparseMultiplicationPathToSVectors
+    MNBackgroundCIIValidPairsPathToSVectors
 from woodelf.core.path_to_s_vectors.lts_recursive_p2s import LTSRecursivePathToSVectors
 
 TOLERANCE = 0.00001
@@ -100,7 +100,7 @@ _P2S_PAIRS = [
     (HighDepthWoodelfV2PathToSVectors, MNBackgroundPathToSVectors),
     (MNBackgroundPathToSVectors, MNBackgroundMatrixMultiplicationPathToSVectors),
     (MNBackgroundPathToSVectors, MNBackgroundMatrixMultiplicationFasterPathToSVectors),
-    (MNBackgroundPathToSVectors, MNBackgroundSparseMultiplicationPathToSVectors),
+    (MNBackgroundPathToSVectors, MNBackgroundValidPairsPathToSVectors),
     (HighDepthWoodelfV2PathToSVectors, LTSRecursivePathToSVectors),
     (HighDepthWoodelfV1PathToSVectors, SimpleWoodelfPathToSVectors),
     (HighDepthWoodelfV1PathToSVectors, HighDepthWoodelfOriginalVersionPathToSVectors),
@@ -175,10 +175,10 @@ def test_p2s_classes_are_equivalent(reference_cls, candidate_cls):
 
 
 @pytest.mark.parametrize("metric_cls", [ShapleyValues, BanzhafValues], ids=["ShapleyValues", "BanzhafValues"])
-def test_mn_sparse_multiplication_with_few_or_no_valid_pairs(metric_cls):
+def test_mn_valid_pairs_with_few_or_no_valid_pairs(metric_cls):
     # A (consumer, background) pair is valid when every bit is 1 in the consumer or in the background. The sparse matrix
     # holds the valid pairs only, so consumers without valid pairs have empty rows, and a leaf can have no valid pairs
-    sparse_p2s = MNBackgroundSparseMultiplicationPathToSVectors(metric=metric_cls(), max_depth=_DEPTH)
+    valid_pairs_p2s = MNBackgroundValidPairsPathToSVectors(metric=metric_cls(), max_depth=_DEPTH)
     reference_p2s = MNBackgroundPathToSVectors(metric=metric_cls(), max_depth=_DEPTH)
     all_ones = 2 ** _DEPTH - 1
     single_bit_patterns = 1 << np.arange(_DEPTH)
@@ -190,7 +190,7 @@ def test_mn_sparse_multiplication_with_few_or_no_valid_pairs(metric_cls):
         ("no valid pairs", np.array([0, 0])),
     ]:
         consumer_patterns = _ALL_PATTERNS[:-1] if name == "no valid pairs" else _ALL_PATTERNS # without the all ones consumer
-        actual = sparse_p2s.get_background_s_matrix(_FEATURES_IN_PATH, consumer_patterns, background_patterns, 3.0)
+        actual = valid_pairs_p2s.get_background_s_matrix(_FEATURES_IN_PATH, consumer_patterns, background_patterns, 3.0)
         reference = reference_p2s.get_background_s_matrix(_FEATURES_IN_PATH, consumer_patterns, background_patterns, 3.0)
         _assert_same_leaf_values(actual, reference, name, tolerance=1e-12)
 
@@ -264,8 +264,8 @@ def test_v2cii_matches_v1(v2cii_cls):
                     _assert_same_leaf_values(actual, reference, f"{metric_name}, {mode}, w_neighbor={w_neighbor}, {consumers}")
 
 
-@pytest.mark.parametrize("mn_cls", [MNBackgroundCIIPathToSVectors, MNBackgroundCIISparseMultiplicationPathToSVectors],
-                         ids=["MNBackgroundCIIPathToSVectors", "MNBackgroundCIISparseMultiplicationPathToSVectors"])
+@pytest.mark.parametrize("mn_cls", [MNBackgroundCIIPathToSVectors, MNBackgroundCIIValidPairsPathToSVectors],
+                         ids=["MNBackgroundCIIPathToSVectors", "MNBackgroundCIIValidPairsPathToSVectors"])
 @pytest.mark.parametrize("metric", _CARDINALITY_METRICS, ids=_CARDINALITY_METRICS_IDS)
 def test_v2cii_matches_mn_background_cii(metric, mn_cls):
     # MN reads every (consumer, background) cube off the patterns, independently of the M matrices. Both compute in

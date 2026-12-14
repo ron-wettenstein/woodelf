@@ -5,7 +5,7 @@ from woodelf.core.cube_metric import ShapleyValues, BanzhafValues, \
     GeneralShapleyInteractionValues, GeneralBanzhafInteractionValues
 from woodelf.core.path_to_s_vectors.mn_background_p2s import MNBackgroundPathToSVectors
 from woodelf.core.path_to_s_vectors.mn_background_cii_p2s import MNBackgroundCIIPathToSVectors, \
-    MNBackgroundCIIFasterPathToSVectors, MNBackgroundCIISparseMultiplicationPathToSVectors
+    MNBackgroundCIIFasterPathToSVectors, MNBackgroundCIIValidPairsPathToSVectors
 
 # The any-order metrics themselves are tested against the direct computation framework in
 # tests/core/test_cube_metric.py. This module tests the path-to-s-vectors classes that compute them.
@@ -90,7 +90,7 @@ def test_cii_subsets_batches_do_not_change_results():
             np.testing.assert_allclose(s_matrix[subset], batched_s_matrix[subset], atol=EXACT_TOLERANCE)
 
 
-def test_cii_sparse_multiplication_matches_the_base_class():
+def test_cii_valid_pairs_matches_the_base_class():
     # 2,000+ distinct backgrounds and 150 consumers on a depth 16 path: Z_3 has 560 columns, so it is built in a few
     # batches of BATCH_SIZE values, and the 560 subsets of order 3 are looked up in a few batches too
     rng = np.random.default_rng(7)
@@ -99,10 +99,10 @@ def test_cii_sparse_multiplication_matches_the_base_class():
     consumer_patterns = rng.integers(0, 2 ** depth, size=150)
     background_patterns = rng.integers(0, 2 ** depth, size=2100)
     metric = GeneralShapleyInteractionValues(1, 3)
-    assert len(np.unique(background_patterns)) * 560 > MNBackgroundCIISparseMultiplicationPathToSVectors.BATCH_SIZE
-    assert len(consumer_patterns) * 560 > MNBackgroundCIISparseMultiplicationPathToSVectors.SUBSETS_BATCH_ELEMENTS
+    assert len(np.unique(background_patterns)) * 560 > MNBackgroundCIIValidPairsPathToSVectors.BATCH_SIZE
+    assert len(consumer_patterns) * 560 > MNBackgroundCIIValidPairsPathToSVectors.SUBSETS_BATCH_ELEMENTS
 
-    s_matrix = MNBackgroundCIISparseMultiplicationPathToSVectors(metric, max_depth=depth).get_background_s_matrix(
+    s_matrix = MNBackgroundCIIValidPairsPathToSVectors(metric, max_depth=depth).get_background_s_matrix(
         features_in_path, consumer_patterns, background_patterns, 1.5, -0.7
     )
     reference_s_matrix = MNBackgroundCIIPathToSVectors(metric, max_depth=depth).get_background_s_matrix(
@@ -113,7 +113,7 @@ def test_cii_sparse_multiplication_matches_the_base_class():
         np.testing.assert_allclose(s_matrix[subset], reference_s_matrix[subset], atol=EXACT_TOLERANCE)
 
 
-@pytest.mark.parametrize("p2s_cls", [MNBackgroundCIIPathToSVectors, MNBackgroundCIISparseMultiplicationPathToSVectors])
+@pytest.mark.parametrize("p2s_cls", [MNBackgroundCIIPathToSVectors, MNBackgroundCIIValidPairsPathToSVectors])
 def test_cii_consumers_without_valid_pairs_get_zeros(p2s_cls):
     # A (consumer, background) pair is valid when every bit is 1 in the consumer or in the background, and only the
     # valid pairs are computed. Consumer 0b000 is valid only with the background 0b111, which is not here

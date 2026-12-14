@@ -245,7 +245,7 @@ class MNBackgroundMatrixMultiplicationFasterPathToSVectors(MNBackgroundMatrixMul
         return (BNW + c_bits * (total_pos - BPW - BNW)) * w           # (D, batch)
 
 
-class MNBackgroundSparseMultiplicationPathToSVectors(MNBackgroundMatrixMultiplicationFasterPathToSVectors):
+class MNBackgroundValidPairsPathToSVectors(MNBackgroundMatrixMultiplicationFasterPathToSVectors):
     """
     MNBackgroundPathToSVectors computed on the valid pairs only, with one sparse matrix multiplication. A (consumer,
     background) pair is valid when every bit is 1 in the consumer or in the background, and on deep paths only a few

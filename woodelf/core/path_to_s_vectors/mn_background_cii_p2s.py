@@ -220,10 +220,10 @@ class MNBackgroundCIIPathToSVectors(PathToSVectors):
         raise NotImplementedError("MNBackgroundCIIPathToSVectors does not support the path-dependent case.")
 
 
-class MNBackgroundCIISparseMultiplicationPathToSVectors(MNBackgroundCIIPathToSVectors):
+class MNBackgroundCIIValidPairsPathToSVectors(MNBackgroundCIIPathToSVectors):
     """
     MNBackgroundCIIPathToSVectors computed with sparse matrix multiplications over the valid pairs, the CII version of
-    MNBackgroundSparseMultiplicationPathToSVectors.
+    MNBackgroundValidPairsPathToSVectors.
 
     In a valid pair every bit is 1 in the consumer or in the background, so a bit where the consumer is 0 has the
     background at 1: it is a negative literal of every valid pair of the consumer. A k-subset S is then fully inside the
@@ -323,7 +323,7 @@ class MNBackgroundCIISparseMultiplicationPathToSVectors(MNBackgroundCIIPathToSVe
 
 class MNBackgroundCIIFasterPathToSVectors(MNBackgroundCIIPathToSVectors):
     """
-    WIP - not the default: woodelf_sparse uses MNBackgroundCIISparseMultiplicationPathToSVectors for the CII metrics.
+    WIP - not the default: woodelf_sparse uses MNBackgroundCIIValidPairsPathToSVectors for the CII metrics.
 
     Faster variant of MNBackgroundCIIPathToSVectors.
     Overrides _compute_s_batch so that the sum over backgrounds becomes dense matrix multiplications,
