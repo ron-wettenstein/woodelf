@@ -1,11 +1,13 @@
+import math
 from itertools import combinations
 from typing import List, Dict
 
 import numpy as np
+import scipy.sparse
 
 from woodelf.core.cube_metric import CubeMetric, CardinalityInteractionIndicesMetric
 from woodelf.core.path_to_s_vectors.base_p2s import PathToSVectors
-from woodelf.core.utils import bits_matrix, safe_bitwise_count
+from woodelf.core.utils import bits_matrix, neg_bits_matrix, safe_bitwise_count
 
 
 class MNBackgroundCIIPathToSVectors(PathToSVectors):
@@ -218,9 +220,110 @@ class MNBackgroundCIIPathToSVectors(PathToSVectors):
         raise NotImplementedError("MNBackgroundCIIPathToSVectors does not support the path-dependent case.")
 
 
+class MNBackgroundCIISparseMultiplicationPathToSVectors(MNBackgroundCIIPathToSVectors):
+    """
+    MNBackgroundCIIPathToSVectors computed with sparse matrix multiplications over the valid pairs, the CII version of
+    MNBackgroundSparseMultiplicationPathToSVectors.
+
+    In a valid pair every bit is 1 in the consumer or in the background, so a bit where the consumer is 0 has the
+    background at 1: it is a negative literal of every valid pair of the consumer. A k-subset S is then fully inside the
+    cube of a valid pair (c, b) exactly when the background is 0 on Y = S ∩ (the 1 bits of c), and then a = |Y|. So
+        s[S, c] = Q_{k,|Y|}[c, Y],    Q_{k,a} = W_{k,a} @ Z_a
+    W_{k,a}: the sparse (batch, U_b) matrix of tables[k][a][p, n] * b_freqs, holding the valid pairs only.
+    Z_a: (U_b, C(D, a)), Z_a[b, Y] = 1 when the background b is 0 on all of Y (the product of its zero bits over Y).
+    One product per a covers every k-subset with that a, so an order k needs sum_{a <= k} C(D, a) columns, about the
+    C(D, k) subsets, instead of several passes over the valid pairs for every subset. Each value is the product of the
+    parent class, and the products of a consumer are summed in the same order.
+    """
+
+    def __init__(self, metric: CardinalityInteractionIndicesMetric, max_depth: int, GPU: bool = False):
+        super().__init__(metric, max_depth, GPU)
+        # binomials[d, j] = C(d, j), for the colex ranks of the subsets
+        self.binomials = np.array(
+            [[math.comb(d, j) for j in range(max_depth + 1)] for d in range(max_depth + 1)], dtype=np.intp
+        )
+        self._colex_subsets_cache = {}
+
+    def _colex_subsets(self, D: int, a: int) -> np.ndarray:
+        """
+        All the a-subsets of the path positions in colex order (by the largest member, then by the next one and so on),
+        as a (C(D, a), a) array. The subset {y_0 < ... < y_{a-1}} is row sum_i C(y_i, i + 1) of it.
+        """
+        if (D, a) not in self._colex_subsets_cache:
+            if a == 0:
+                subsets = np.zeros((1, 0), dtype=np.int64)              # only the empty subset
+            else:
+                subsets = self._subsets(D, a)
+                subsets = subsets[np.lexsort(subsets.T)]               # np.lexsort sorts by the last member first
+            self._colex_subsets_cache[(D, a)] = subsets
+        return self._colex_subsets_cache[(D, a)]
+
+    def _compute_s_batch(
+        self, consumer_batch: np.ndarray, unique_b: np.ndarray,
+        b_freqs: np.ndarray, D: int, w: float
+    ) -> np.ndarray:
+        """
+        Returns shape (n_subsets, batch), one s-vector row per reported subset of the path features (rows ordered as
+        self._all_subsets(D)), as in the parent class. The computation is explained in the class docstring.
+        """
+        batch_size = len(consumer_batch)
+        valid = (consumer_batch[:, None] | unique_b[None, :]) == ((1 << D) - 1)  # (batch, U_b)
+        # The positions of the consumer (in the batch) and of the background (in unique_b) of every valid pair. The valid
+        # pairs are ordered by consumer, so the row of consumer c in the sparse matrix starts after the valid pairs of the
+        # consumers before it
+        valid_consumers, valid_backgrounds = np.divmod(np.flatnonzero(valid), len(unique_b))  # (pairs,) each
+        row_starts = np.concatenate(([0], np.cumsum(np.bincount(valid_consumers, minlength=batch_size))))  # (batch + 1,)
+
+        # As in the parent class: p = D - popcount(b) and n = D - popcount(c) in a valid pair
+        p = D - safe_bitwise_count(unique_b).astype(np.intp)                    # (U_b,)
+        n = D - safe_bitwise_count(consumer_batch).astype(np.intp)              # (batch,)
+        pn = p[valid_backgrounds] * (self.max_depth + 1) + n[valid_consumers]   # (pairs,), the position of [p, n] in a flattened table
+        base = b_freqs[valid_backgrounds]                                       # (pairs,)
+        # Every W_{k,a} has the same sparse structure (the valid pairs), so it is built once and only its values are replaced
+        weights = scipy.sparse.csr_matrix((base, valid_backgrounds, row_starts), shape=valid.shape)  # (batch, U_b)
+
+        b_zeros = np.ascontiguousarray(neg_bits_matrix(unique_b, D).T)        # (U_b, D), 1 where the background is 0
+        c_bits = bits_matrix(consumer_batch, D)                                 # (D, batch)
+        consumers = np.arange(batch_size)
+        # Z_a is built BATCH_SIZE values at a time, and the subsets are looked up SUBSETS_BATCH_ELEMENTS values at a time
+        columns_batch_size = max(1, self.BATCH_SIZE // len(unique_b))
+        subsets_batch_size = max(1, self.SUBSETS_BATCH_ELEMENTS // batch_size)
+
+        s = np.empty((self._num_subsets(D), batch_size), dtype=np.float64)
+        for k, block_start, n_subsets in self._order_row_blocks(D):
+            # Q[:, offsets[a]:offsets[a + 1]] = Q_{k,a} = W_{k,a} @ Z_a, the columns in colex order
+            offsets = np.cumsum([0] + [math.comb(D, a) for a in range(k + 1)])
+            Q = np.empty((batch_size, offsets[-1]), dtype=np.float64)          # (batch, sum_a C(D, a))
+            for a in range(k + 1):
+                weights.data = self.contribution_tables[k][a].ravel()[pn] * base  # W_{k,a}
+                colex_subsets = self._colex_subsets(D, a)
+                for start in range(0, len(colex_subsets), columns_batch_size):
+                    columns = colex_subsets[start:start + columns_batch_size]     # (columns, a), a few Y of size a
+                    zero_monomials = np.ones((len(unique_b), len(columns)))       # (U_b, columns), the columns of Z_a
+                    for j in range(a):
+                        zero_monomials *= b_zeros[:, columns[:, j]]
+                    Q[:, offsets[a] + start:offsets[a] + start + len(columns)] = weights @ zero_monomials
+
+            # For every subset S and consumer c: a = |Y| and the colex rank of Y = S ∩ (the 1 bits of c), so that s[S, c]
+            # is Q[c, offsets[a] + rank]
+            all_subsets = self._subsets(D, k)                                   # (n_subsets, k), ascending members
+            for start in range(0, n_subsets, subsets_batch_size):
+                subsets = all_subsets[start:start + subsets_batch_size]         # (subsets, k), a batch of subsets
+                a = np.zeros((len(subsets), batch_size), dtype=np.intp)         # (subsets, batch)
+                rank = np.zeros((len(subsets), batch_size), dtype=np.intp)      # (subsets, batch)
+                for j in range(k):
+                    in_y = c_bits[subsets[:, j]]                                # (subsets, batch), member j of S is in Y
+                    # Member j of S is member a of Y (a counts the members of Y before it): it adds C(member, a + 1)
+                    rank += in_y * self.binomials[subsets[:, j, None], a + 1]
+                    a += in_y
+                rows = slice(block_start + start, block_start + start + len(subsets))
+                s[rows] = Q[consumers, offsets[a] + rank]                       # (subsets, batch)
+        return s * w
+
+
 class MNBackgroundCIIFasterPathToSVectors(MNBackgroundCIIPathToSVectors):
     """
-    WIP - not the default: woodelf_sparse uses MNBackgroundCIIPathToSVectors for the CII metrics.
+    WIP - not the default: woodelf_sparse uses MNBackgroundCIISparseMultiplicationPathToSVectors for the CII metrics.
 
     Faster variant of MNBackgroundCIIPathToSVectors.
     Overrides _compute_s_batch so that the sum over backgrounds becomes dense matrix multiplications,
@@ -258,7 +361,7 @@ class MNBackgroundCIIFasterPathToSVectors(MNBackgroundCIIPathToSVectors):
     The inclusion-exclusion rewrite noted in _compute_s_batch is the natural fix: it replaces
     C(D,k)*2^k rows by (k+1)*sum_{j<=k} C(D,j) (12.7x fewer at D=16, k=10, and the gap widens with k).
     Until that lands this class is only worth choosing for low orders on deep trees, which is why
-    woodelf_sparse defaults to the base class instead.
+    woodelf_sparse does not default to it.
     """
 
     BATCH_SIZE = 10_000_000
