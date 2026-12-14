@@ -92,15 +92,18 @@ def test_cii_subsets_batches_do_not_change_results():
 
 def test_cii_valid_pairs_matches_the_base_class():
     # 2,000+ distinct backgrounds and 150 consumers on a depth 16 path: Z_3 has 560 columns, so it is built in a few
-    # batches of BATCH_SIZE values, and the 560 subsets of order 3 are looked up in a few batches too
+    # batches of BATCH_SIZE values, and the 560 subsets of order 3 are looked up in a few batches too (for the consumers
+    # with valid pairs, the ones that are computed)
     rng = np.random.default_rng(7)
     depth = 16
     features_in_path = [f"f{i}" for i in rng.permutation(depth)]
     consumer_patterns = rng.integers(0, 2 ** depth, size=150)
     background_patterns = rng.integers(0, 2 ** depth, size=2100)
     metric = GeneralShapleyInteractionValues(1, 3)
+    valid = (consumer_patterns[:, None] | background_patterns[None, :]) == 2 ** depth - 1
     assert len(np.unique(background_patterns)) * 560 > MNBackgroundCIIValidPairsPathToSVectors.BATCH_SIZE
-    assert len(consumer_patterns) * 560 > MNBackgroundCIIValidPairsPathToSVectors.SUBSETS_BATCH_ELEMENTS
+    assert np.count_nonzero(valid.any(axis=1)) * 560 > MNBackgroundCIIValidPairsPathToSVectors.SUBSETS_BATCH_ELEMENTS
+    assert not valid.any(axis=1).all()  # and a few consumers without valid pairs
 
     s_matrix = MNBackgroundCIIValidPairsPathToSVectors(metric, max_depth=depth).get_background_s_matrix(
         features_in_path, consumer_patterns, background_patterns, 1.5, -0.7
