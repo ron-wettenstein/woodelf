@@ -892,8 +892,8 @@ positive = (POS @ (b_freqs * (<span class="nm">1</span> - b_bits)).T).T         
       background rows $m$, so for Shapley and Banzhaf values it switches when $D > 9 + \log_2 m$, and for
       interaction values when $D > 15 + \log_2 m$
       (see <a href="woodelf_hybrid_thresholds_29_11_2026.html">the benchmarks</a>). These thresholds were tuned
-      against the classes that compute all the pairs: the archived dense class of A1, and section 11's class before it moved
-      to the valid pairs. The valid-pairs classes are faster, so the thresholds are worth measuring again.
+      against the classes that compute all the pairs: the archived dense class of A1, and section 11's class. The
+      valid-pairs classes are faster, so the thresholds are worth measuring again.
     </p>
   </section>
 
@@ -1065,15 +1065,10 @@ positive = (POS @ (b_freqs * (<span class="nm">1</span> - b_bits)).T).T         
     <h2>11 · The Simple Approach — <code>MNBackgroundCIIPathToSVectors</code></h2>
 
     <p>
-      Like section 7, the simple class works on the valid pairs only. It uniquifies the background, takes the
-      valid pairs out of <code>valid</code>, and keeps $(P,)$ vectors over them:
+      The simple class keeps the entire pipeline of section 5 — uniquify the background, build
+      <code>diff</code> / <code>positive</code> / <code>valid</code>, popcount to get $(p, n)$ — and
+      changes only what happens afterwards. Two things generalize.
     </p>
-    <ul style="margin:0.4rem 0 0.4rem 1.4rem;">
-      <li>the consumer pattern and the background pattern of each pair (<code>pair_consumers</code>, <code>pair_backgrounds</code>);</li>
-      <li>$p = D - \text{popcount}(b)$ and $n = D - \text{popcount}(c)$ (fact 1 of section 7), and <code>pn</code>, their flat position in a table;</li>
-      <li>the background frequency $\hat{b}_b$ (<code>base</code>).</li>
-    </ul>
-    <p>Two things generalize from order 1.</p>
 
     <h3>Generalization 1: the tables gain a dimension</h3>
 
@@ -1106,50 +1101,38 @@ positive = (POS @ (b_freqs * (<span class="nm">1</span> - b_bits)).T).T         
       <div class="card-title">The two bit tests</div>
       <p>
         <strong>Containment</strong> — every feature of $S$ is a literal of this pair's cube exactly when
-        the consumer and the background differ on every bit of $S$. In other words, the background's bits of
-        $S$ are the complement of the consumer's:
+        every bit of $S$ differs between consumer and background, since a bit lies in $s^+ \cup s^-$
+        precisely when it is set in <code>diff</code>:
       </p>
       <div class="math-block">
-        $$\text{covered}_{S,c,b} = \bigl[(b \mathbin{\&} \text{mask}_S) = (c \mathbin{\&} \text{mask}_S) \oplus \text{mask}_S\bigr]$$
+        $$\text{covered}_{S,c,b} = \bigl[(\text{diff}_{c,b} \mathbin{\&} \text{mask}_S) = \text{mask}_S\bigr]$$
       </div>
       <p style="margin-top:0.6rem;">
-        <strong>The split</strong> — when $S$ is covered, a bit of $S$ is a <em>positive</em> literal exactly
-        where the consumer is $1$, so the count $a$ is one popcount:
+        <strong>The split</strong> — of those, the ones that are <em>positive</em> literals are the bits
+        also set in <code>positive</code>, so the count $a$ is one popcount:
       </p>
       <div class="math-block">
-        $$a_{S,c,b} = \text{popcount}(c \mathbin{\&} \text{mask}_S)$$
+        $$a_{S,c,b} = \text{popcount}(\text{positive}_{c,b} \mathbin{\&} \text{mask}_S)$$
       </div>
-      <p style="margin-top:0.6rem;">
-        These are the tests $(\text{diff} \mathbin{\&} \text{mask}_S) = \text{mask}_S$ and
-        $\text{popcount}(\text{positive} \mathbin{\&} \text{mask}_S)$, without building the <code>diff</code> and
-        <code>positive</code> arrays.
-      </p>
     </div>
 
     <p>
-      With $(a, p, n)$ in hand the value is a table lookup, and summing over the valid pairs of each consumer
-      finishes the row for subset $S$:
+      With $(a, p, n)$ in hand the value is a table lookup, and summing over the background axis finishes
+      the row for subset $S$:
     </p>
 
     <div class="math-block">
-      $$s[S, c] \;=\; w_\ell \sum_{b \text{ valid}} V_{a_{S,c,b}}\bigl[p_{c,b}\bigr]\bigl[n_{c,b}\bigr] \cdot \hat{b}_b \cdot \text{covered}_{S,c,b}$$
+      $$s[S, c] \;=\; w_\ell \sum_b V_{a_{S,c,b}}\bigl[p_{c,b}\bigr]\bigl[n_{c,b}\bigr] \cdot \hat{b}_b \cdot \text{valid}_{c,b} \cdot \text{covered}_{S,c,b}$$
     </div>
 
-    <pre><code><span class="kw">for</span> s_index, subset <span class="kw">in</span> enumerate(subsets):                       <span class="cm"># all C(D, k) subsets of the path features</span>
-    mask = <span class="fn">subset_mask</span>(subset)
-    consumer_bits = pair_consumers &amp; mask                            <span class="cm"># (P,), the consumer's bits of S</span>
-    covered = (pair_backgrounds &amp; mask) == (consumer_bits ^ mask)    <span class="cm"># S sits entirely inside the cube</span>
-    a = np.<span class="fn">bitwise_count</span>(consumer_bits)                              <span class="cm"># how many of S are positive literals</span>
-    values = contribution_tables[k][a, p, n] * base * covered        <span class="cm"># (P,)</span>
-    s[s_index] = np.<span class="fn">bincount</span>(valid_consumers, weights=values, minlength=U_c)  <span class="cm"># the sum per consumer</span></code></pre>
+    <pre><code><span class="kw">for</span> s_index, subset <span class="kw">in</span> enumerate(subsets):        <span class="cm"># all C(D, k) subsets of the path features</span>
+    subset_mask = <span class="nm">0</span>
+    <span class="kw">for</span> d <span class="kw">in</span> subset:
+        subset_mask |= <span class="nm">1</span> &lt;&lt; (D - <span class="nm">1</span> - d)
 
-    <p>
-      The code runs this loop on <strong>batches of subsets</strong>. A batch is a (subsets $\times$ $P$) array of
-      about <code>SUBSETS_BATCH_ELEMENTS</code> $= 2^{16}$ values, small enough to stay in the CPU cache, and one
-      <code>np.bincount</code> sums the whole batch per (subset, consumer). The table lookups, multiplied by
-      $\hat{b}$, are done once per order for every $a$. The plain loop stays in the code as a comment, as the
-      reference.
-    </p>
+    covered = (diff &amp; subset_mask) == subset_mask     <span class="cm"># S sits entirely inside the cube</span>
+    a       = np.<span class="fn">bitwise_count</span>(positive &amp; subset_mask)  <span class="cm"># how many of S are positive literals</span>
+    s[s_index] = (contribution_tables[a, p, n] * base * covered).<span class="fn">sum</span>(axis=<span class="nm">1</span>)</code></pre>
 
     <p>
       The loop above covers one order. Since a metric may report a range of them, the s-matrix stacks the
@@ -1167,20 +1150,14 @@ positive = (POS @ (b_freqs * (<span class="nm">1</span> - b_bits)).T).T         
     <div class="card green">
       <div class="card-title">The reference, and the route above <code>MAX_ORDER</code></div>
       <p>
-        This is the readable implementation, and the default class of section 12 is tested against it: the two give
-        bit-identical values.
+        Exactly as in section 5, this is the readable reference implementation, and the correctness oracle of section
+        12's default class. Its weakness is that the per-subset reduction is an elementwise multiply-and-sum over the
+        whole $(U_c \times U_b)$ array, invalid pairs included, repeated $\binom{D}{k}$ times. Section 12 fixes that.
       </p>
       <p style="margin-top:0.5rem;">
-        It is also still used by default for some leaves. Section 12's class sends a leaf here when the leaf's highest
+        It is still used by default for some leaves. Section 12's class sends a leaf here when the leaf's highest
         order is above <code>MAX_ORDER = 4</code>. That includes the any-order metric
-        <code>GeneralShapleyInteractionValues()</code> on every path with more than 4 features, because its highest
-        order is the path length.
-      </p>
-      <p style="margin-top:0.5rem;">
-        Moving to the valid pairs made this class $3.7\times$–$12.5\times$ faster end-to-end than its all-pairs version
-        (orders 2 and 3, IEEE-CIS at depth 16–25 and synthetic data at depth 12–16). On the route above
-        <code>MAX_ORDER</code> it is $11.8\times$ faster per leaf at order 5, on the leaves of an IEEE-CIS depth 22 model
-        with 1,000 consumers and 100 background rows.
+        <code>GeneralShapleyInteractionValues()</code> on every path with more than 4 features.
       </p>
     </div>
 
@@ -1190,15 +1167,14 @@ positive = (POS @ (b_freqs * (<span class="nm">1</span> - b_bits)).T).T         
 
     <table>
       <tr><th>Step</th><th>Order 1 (section 5)</th><th>Order $k$</th></tr>
-      <tr><td>Validity test</td><td>$O(U_c U_b)$</td><td>$O(U_c U_b)$ bit operations, once per leaf</td></tr>
-      <tr><td>Pair-level setup ($p$, $n$, $\hat{b}$)</td><td>$O(U_c U_b)$</td><td>$O(P)$ — the valid pairs only, shared by every order</td></tr>
-      <tr><td>Per-subset reduction</td><td>$O(D \cdot U_c U_b)$</td><td>$O\bigl(\tbinom{D}{k} \cdot P\bigr)$</td></tr>
+      <tr><td>Pair-level setup ($p$, $n$, <code>valid</code>)</td><td>$O(U_c U_b)$</td><td>$O(U_c U_b)$ — built once, shared by every order</td></tr>
+      <tr><td>Per-subset reduction</td><td>$O(D \cdot U_c U_b)$</td><td>$O\bigl(\tbinom{D}{k} \cdot U_c U_b\bigr)$</td></tr>
       <tr><td>Table construction (once)</td><td>$O(D^2)$</td><td>$O(k D^2)$</td></tr>
     </table>
 
     <p>
-      Substituting $k = 1$ gives $\binom{D}{1} = D$ reductions over the valid pairs, the cost of section 7.
-      A metric reporting a range of orders pays the sum of its subset counts,
+      Substituting $k = 1$ gives $\binom{D}{1} = D$ — the $D$ per-feature reductions of section 5, as
+      expected. A metric reporting a range of orders pays the sum of its subset counts,
       $\sum_{k \in \texttt{orders}(D)} \binom{D}{k}$, while reusing one set of pair-level arrays.
     </p>
 
@@ -1213,8 +1189,7 @@ positive = (POS @ (b_freqs * (<span class="nm">1</span> - b_bits)).T).T         
     <div class="math-block" style="border-color: #a5b4fc; background: #eef2ff;">
       $$O\Bigl(\underbrace{mTL}_{\text{background patterns}}
         \;+\; \underbrace{n\,T\,L\,\tbinom{D}{k}}_{\text{scatter to consumer rows}}
-        \;+\; \underbrace{U_c\,U_b\,T\,L}_{\text{validity}}
-        \;+\; \underbrace{\tbinom{D}{k}\,P\,T\,L}_{\text{core reductions}}\Bigr)$$
+        \;+\; \underbrace{\tbinom{D}{k}\,U_c\,U_b\,T\,L}_{\text{core reductions}}\Bigr)$$
     </div>
 
     <p>
@@ -1227,8 +1202,7 @@ positive = (POS @ (b_freqs * (<span class="nm">1</span> - b_bits)).T).T         
       <p>
         <strong>Pattern construction is untouched.</strong> $mTL$ carries no $k$ at all: routing the
         background through the trees and uniquifying the patterns happens once, no matter which orders
-        are being computed. The same holds for the consumer routing, and for the validity test $U_c U_b TL$,
-        which runs once per leaf.
+        are being computed. The same holds for the consumer routing.
       </p>
       <p style="margin-top:0.5rem;">
         <strong>The scatter grows with the number of answers.</strong> Section 9's $nTLD$ becomes
@@ -1236,14 +1210,14 @@ positive = (POS @ (b_freqs * (<span class="nm">1</span> - b_bits)).T).T         
         term is pure bookkeeping, but at higher orders it stops being negligible.
       </p>
       <p style="margin-top:0.5rem;">
-        <strong>The core grows with the subset count.</strong> Section 9's $PTLD$ becomes
-        $\binom{D}{k} P TL$ — a few elementwise passes over the valid pairs per subset. For a range of
+        <strong>The core grows with the subset count.</strong> $U_c U_b TLD$ becomes
+        $\binom{D}{k} U_c U_b TL$ — one elementwise pass over the pair array per subset. For a range of
         orders, replace $\binom{D}{k}$ by its sum over $\texttt{orders}(D)$: a range costs extra blocks,
         not extra passes over the shared pair-level arrays.
       </p>
       <p style="margin-top:0.5rem;">
-        Setting $k = 1$ collapses all four back to $O(mTL + nTLD + U_c U_b TL + PTLD)$ — exactly the row for
-        <code>MNBackgroundValidPairsPathToSVectors</code> in section 9.
+        Setting $k = 1$ collapses all three back to $O(mTL + nTLD + U_c U_b TLD)$ — exactly the row for
+        <code>MNBackgroundPathToSVectors</code> in section 9.
       </p>
     </div>
 
@@ -1253,7 +1227,7 @@ positive = (POS @ (b_freqs * (<span class="nm">1</span> - b_bits)).T).T         
     </div>
     <div class="complexity-row v2">
       <div class="complexity-label"><code>MNBackgroundCIIPathToSVectors</code></div>
-      <div>$O\bigl(mTL + nTL\tbinom{D}{k} + U_c U_b\,TL + \tbinom{D}{k}\,P\,TL\bigr)$</div>
+      <div>$O\bigl(mTL + nTL\tbinom{D}{k} + \tbinom{D}{k}\,U_c U_b\,TL\bigr)$</div>
     </div>
 
     <div class="card purple">
@@ -1295,9 +1269,9 @@ positive = (POS @ (b_freqs * (<span class="nm">1</span> - b_bits)).T).T         
 
     <p>
       This is the class <code>woodelf_sparse</code> uses by default for the CII metrics with a background, SIV and BIV
-      included (they go through their order-2 CII metric). It gives the same values as section 11, bit for bit. But
-      instead of several passes over the valid pairs for every subset, it computes one sparse matrix product per order
-      $k$ and split size $a$. It is section 7's idea, applied to subsets.
+      included (they go through their order-2 CII metric). It gives the same values as section 11, to about
+      $10^{-15}$. But instead of a pass over all the pairs for every subset, it uses the valid pairs only, with one
+      sparse matrix product per order $k$ and split size $a$. It is section 7's idea, applied to subsets.
     </p>
 
     <h3>The identity</h3>
@@ -1407,8 +1381,8 @@ positive = (POS @ (b_freqs * (<span class="nm">1</span> - b_bits)).T).T         
     </ul>
 
     <p>
-      Each entry of $Q$ sums the same products as section 11, in the same order, so the values are bit-identical to
-      it.
+      Each entry of $Q$ sums the same products as section 11, in a different order, so the values match it to about
+      $10^{-15}$ relative.
     </p>
 
     <h3>Operations in code</h3>
@@ -1430,39 +1404,27 @@ positive = (POS @ (b_freqs * (<span class="nm">1</span> - b_bits)).T).T         
     <h3>Cost and measurements</h3>
 
     <p>
-      Per leaf this is about as many multiply-adds as section 11: $P \cdot \sum_{a \le k} \binom{D}{a}$ in the
-      products, against $P \cdot \binom{D}{k}$ (subset, pair) entries there. The gain is in how they run. Here each is
-      one multiply-add inside scipy's sparse product. In section 11 each entry takes several NumPy passes (masks, a
-      comparison, a popcount, a table gather, a multiplication and a <code>bincount</code>). The lookups then cost
-      $\binom{D}{k}$ times the active consumers, not times $P$.
+      Section 11 makes $\binom{D}{k}$ elementwise passes over all $U_c U_b$ pairs, invalid ones included. Here the
+      products touch only the $P$ valid pairs: $P \cdot \sum_{a \le k} \binom{D}{a}$ multiply-adds, each one inside
+      scipy's sparse product. The lookups then cost $\binom{D}{k}$ times the active consumers.
     </p>
 
-    <p>
-      End-to-end (<code>woodelf_sparse</code>, XGBoost with 3 trees). "All pairs" is section 11's class before it
-      moved to the valid pairs:
-    </p>
+    <p>End-to-end (<code>woodelf_sparse</code>, XGBoost with 3 trees), against section 11's class:</p>
 
     <table>
-      <tr><th>Data, depth</th><th>Metric</th><th>Consumers / background</th><th>vs all pairs</th><th>vs section 11</th></tr>
-      <tr><td>IEEE-CIS, 16</td><td>SIV</td><td>1,000 / 500</td><td>3.9×</td><td>1.05×</td></tr>
-      <tr><td>IEEE-CIS, 22</td><td>SIV</td><td>1,000 / 100</td><td>4.4×</td><td>0.97×</td></tr>
-      <tr><td>IEEE-CIS, 22</td><td>SIV</td><td>5,000 / 100</td><td>4.2×</td><td>1.11×</td></tr>
-      <tr><td>IEEE-CIS, 22</td><td>GSII order 3</td><td>1,000 / 100</td><td>5.1×</td><td>1.15×</td></tr>
-      <tr><td>IEEE-CIS, 22</td><td>GBII orders 1–3</td><td>1,000 / 100</td><td>5.3×</td><td>1.16×</td></tr>
-      <tr><td>IEEE-CIS, 25</td><td>SIV</td><td>2,000 / 300</td><td>7.2×</td><td>1.33×</td></tr>
-      <tr><td>IEEE-CIS, 25</td><td>BIV</td><td>2,000 / 300</td><td>6.9×</td><td>1.36×</td></tr>
-      <tr><td>IEEE-CIS, 25 (2 trees)</td><td>SIV</td><td>5,000 / 500</td><td>10.5×</td><td>1.55×</td></tr>
-      <tr><td>synthetic, 12</td><td>SIV</td><td>300 / 300</td><td>7.3×</td><td>1.40×</td></tr>
-      <tr><td>synthetic, 16 (1 tree)</td><td>SIV</td><td>300 / 300</td><td>12.5×</td><td>1.10×</td></tr>
-      <tr><td>synthetic, 16 (1 tree)</td><td>GSII order 3</td><td>300 / 300</td><td>14.6×</td><td>1.16×</td></tr>
+      <tr><th>Data, depth</th><th>Metric</th><th>Consumers / background</th><th>Speedup</th></tr>
+      <tr><td>IEEE-CIS, 16</td><td>SIV</td><td>1,000 / 500</td><td>3.9×</td></tr>
+      <tr><td>IEEE-CIS, 22</td><td>SIV</td><td>1,000 / 100</td><td>4.4×</td></tr>
+      <tr><td>IEEE-CIS, 22</td><td>SIV</td><td>5,000 / 100</td><td>4.2×</td></tr>
+      <tr><td>IEEE-CIS, 22</td><td>GSII order 3</td><td>1,000 / 100</td><td>5.1×</td></tr>
+      <tr><td>IEEE-CIS, 22</td><td>GBII orders 1–3</td><td>1,000 / 100</td><td>5.3×</td></tr>
+      <tr><td>IEEE-CIS, 25</td><td>SIV</td><td>2,000 / 300</td><td>7.2×</td></tr>
+      <tr><td>IEEE-CIS, 25</td><td>BIV</td><td>2,000 / 300</td><td>6.9×</td></tr>
+      <tr><td>IEEE-CIS, 25 (2 trees)</td><td>SIV</td><td>5,000 / 500</td><td>10.5×</td></tr>
+      <tr><td>synthetic, 12</td><td>SIV</td><td>300 / 300</td><td>7.3×</td></tr>
+      <tr><td>synthetic, 16 (1 tree)</td><td>SIV</td><td>300 / 300</td><td>12.5×</td></tr>
+      <tr><td>synthetic, 16 (1 tree)</td><td>GSII order 3</td><td>300 / 300</td><td>14.6×</td></tr>
     </table>
-
-    <p>
-      Most of the gain over all pairs comes from the valid pairs (section 11). The sparse products add up to
-      $1.55\times$ on top, more on bigger leaves. On the smallest leaves (about 25 active consumers and 30 backgrounds)
-      scipy's fixed cost per call makes this class about 35% slower per leaf than section 11, which comes out about
-      even end-to-end ($0.97\times$).
-    </p>
   </section>
 
 
@@ -1762,8 +1724,7 @@ b_bits = <span class="fn">bits_matrix</span>(unique_b, D)                 <span 
     <p>
       The restructuring above is correct, but correctness was never the question — speed was. Measured
       on a single leaf at $D = 22$ (the depth of the deepest real model on hand), with 30 consumer and
-      20 background patterns, best-of-repeats wall time. "Simple" is section 11's class as it was then, computing
-      all the pairs:
+      20 background patterns, best-of-repeats wall time:
     </p>
 
     <table>
@@ -1812,18 +1773,13 @@ b_bits = <span class="fn">bits_matrix</span>(unique_b, D)                 <span 
 
     <p>
       Only the core term differs from section 11; the pattern construction and the scatter are shared
-      verbatim. Against section 11's class as it was then (all the pairs), the trade is $\binom{D}{k}$ elementwise
-      passes over a $(U_c \times U_b)$ array, replaced by $\binom{D}{k}2^{k}$ rows of BLAS work. Section 11's class now
-      makes its passes over the $P$ valid pairs only:
+      verbatim. The trade is $\binom{D}{k}$ elementwise passes over a $(U_c \times U_b)$ array, replaced
+      by $\binom{D}{k}2^{k}$ rows of BLAS work:
     </p>
 
     <div class="complexity-row v2">
-      <div class="complexity-label"><code>MNBackgroundCIIPathToSVectors</code> (all pairs, then)</div>
+      <div class="complexity-label"><code>MNBackgroundCIIPathToSVectors</code></div>
       <div>$O\bigl(mTL + nTL\tbinom{D}{k} + \tbinom{D}{k}\,U_c U_b\,TL\bigr)$ — elementwise</div>
-    </div>
-    <div class="complexity-row v2">
-      <div class="complexity-label"><code>MNBackgroundCIIPathToSVectors</code> (now)</div>
-      <div>$O\bigl(mTL + nTL\tbinom{D}{k} + U_c U_b\,TL + \tbinom{D}{k}\,P\,TL\bigr)$ — elementwise, on the valid pairs</div>
     </div>
     <div class="complexity-row v1">
       <div class="complexity-label"><code>MNBackgroundCIIFasterPathToSVectors</code></div>
