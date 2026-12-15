@@ -12,7 +12,7 @@ from woodelf.core.decision_patterns import decision_patterns_generator, ignore_r
 from woodelf.core.path_to_s_vectors.base_p2s import PathToSVectors
 from woodelf.core.path_to_s_vectors.lts_recursive_p2s import LTSRecursivePathToSVectors
 from woodelf.core.path_to_s_vectors.mn_background_p2s import MNBackgroundValidPairsPathToSVectors
-from woodelf.core.path_to_s_vectors.mn_background_cii_p2s import MNBackgroundCIIPathToSVectors
+from woodelf.core.path_to_s_vectors.mn_background_cii_p2s import MNBackgroundCIIValidPairsPathToSVectors
 from woodelf.core.path_to_s_vectors.woodelfhd_v2_p2s import HighDepthWoodelfV2CardinalityInteractionIndicesPathToSVectors
 from woodelf.core.trees.decision_trees_ensemble import DecisionTreeNode
 from woodelf.core.trees.parse_models import load_decision_tree_ensemble_model
@@ -162,7 +162,7 @@ def woodelf_sparse(
     Sparse WOODELF: uses pattern-factorized sparse algorithms for all leaves.
 
     Background mode (background_data provided): MNBackgroundValidPairsPathToSVectors (default),
-    MNBackgroundCIIPathToSVectors (default for CardinalitySymmetricInteractionMetric metrics)
+    MNBackgroundCIIValidPairsPathToSVectors (default for CardinalitySymmetricInteractionMetric metrics)
     or mn_p2s_class. The pairwise interaction metrics (ShapleyInteractionValues, BanzhafInteractionValues)
     are computed through their order 2 CII equivalent, followed by mirroring.
     Path-dependent mode (background_data is None): LTSRecursivePathToSVectors.
@@ -195,7 +195,7 @@ def woodelf_sparse(
     if is_background:
         if mn_p2s_class is None:
             if isinstance(metric, CardinalityInteractionIndicesMetric):
-                mn_p2s_class = MNBackgroundCIIPathToSVectors
+                mn_p2s_class = MNBackgroundCIIValidPairsPathToSVectors
             else:
                 mn_p2s_class = MNBackgroundValidPairsPathToSVectors
         mn_p2s  = mn_p2s_class(metric=metric, max_depth=effective_depth)

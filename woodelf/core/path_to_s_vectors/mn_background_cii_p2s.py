@@ -1,11 +1,13 @@
+import math
 from itertools import combinations
 from typing import List, Dict
 
 import numpy as np
+import scipy.sparse
 
 from woodelf.core.cube_metric import CubeMetric, CardinalityInteractionIndicesMetric
 from woodelf.core.path_to_s_vectors.base_p2s import PathToSVectors
-from woodelf.core.utils import bits_matrix, safe_bitwise_count
+from woodelf.core.utils import bits_matrix, neg_bits_matrix, safe_bitwise_count
 
 
 class MNBackgroundCIIPathToSVectors(PathToSVectors):
@@ -201,9 +203,160 @@ class MNBackgroundCIIPathToSVectors(PathToSVectors):
         raise NotImplementedError("MNBackgroundCIIPathToSVectors does not support the path-dependent case.")
 
 
+class MNBackgroundCIIValidPairsPathToSVectors(MNBackgroundCIIPathToSVectors):
+    """
+    MNBackgroundCIIPathToSVectors computed with sparse matrix multiplications over the valid pairs, the CII version of
+    MNBackgroundValidPairsPathToSVectors. In a valid pair, S is fully inside the cube exactly when the background is 0 on
+    Y = S ∩ (the 1 bits of c), so
+        s[S, c] = Q_{k,|Y|}[c, Y],    Q_{k,a} = W_{k,a} @ Z_a
+    Only the consumers with valid pairs are computed, and a leaf with an order above MAX_ORDER goes to the parent class.
+    Matches the parent class to about 1e-15 relative (the sums run in a different order).
+    Explained in docs/mn_background_explanation.html, section 12.
+    """
+    # With an order above MAX_ORDER, the leaf is computed by the parent class. Benchmarked
+    MAX_ORDER = 4
+    # The subsets are looked up in batches of about SUBSETS_BATCH_ELEMENTS values (subsets * active consumers), small
+    # enough for the work arrays of a batch to stay in the cache
+    SUBSETS_BATCH_ELEMENTS = 2 ** 16
+
+    def __init__(self, metric: CardinalityInteractionIndicesMetric, max_depth: int, GPU: bool = False):
+        super().__init__(metric, max_depth, GPU)
+        # binomials[d, j] = C(d, j), for the colex ranks of the subsets
+        self.binomials = np.array(
+            [[math.comb(d, j) for j in range(max_depth + 1)] for d in range(max_depth + 1)], dtype=np.intp
+        )
+        # The layout of Q, by path length D, filled on first use. Q of order k is [Q_{k,0} | Q_{k,1} | ... | Q_{k,k}],
+        # and Q_{k,a} has one column per a-subset Y of the path positions
+        self._colex_subsets_cache = {}   # (D, a) -> the Y of every column of Q_{k,a}
+        self._column_offsets_cache = {}  # (D, k) -> the column where every Q_{k,a} starts
+        self._column_tables_cache = {}   # (D, k) -> the column of every (k-subset S, consumer bits on S)
+
+    def _colex_subsets(self, D: int, a: int) -> np.ndarray:
+        """
+        (C(D, a), a): row r is the Y of column r of Q_{k,a}. The a-subsets are in colex order: by the largest member,
+        then by the next one. Colex gives the row of Y = {y_0 < y_1 < ...} in closed form: sum_i C(y_i, i + 1).
+        Example, D = 4, a = 2: [[0, 1], [0, 2], [1, 2], [0, 3], [1, 3], [2, 3]]
+            Y = {1, 3} is row C(1, 1) + C(3, 2) = 4
+        """
+        if (D, a) not in self._colex_subsets_cache:
+            subsets = self._subsets(D, a)
+            self._colex_subsets_cache[(D, a)] = subsets[np.lexsort(subsets.T)]  # np.lexsort sorts by the last member first
+        return self._colex_subsets_cache[(D, a)]
+
+    def _column_offsets(self, D: int, k: int) -> np.ndarray:
+        """
+        (k + 2,): Q_{k,a} is columns offsets[a]:offsets[a + 1] of the Q of order k (it has C(D, a) columns), and the
+        last entry is the number of columns of Q.
+        Example, D = 4, k = 2: [0, 1, 5, 11]
+            column 0      Q_{2,0}: Y = {}
+            columns 1-4   Q_{2,1}: Y = {0}, {1}, {2}, {3}
+            columns 5-10  Q_{2,2}: Y = the rows of _colex_subsets(4, 2), in its order
+        """
+        if (D, k) not in self._column_offsets_cache:
+            self._column_offsets_cache[(D, k)] = np.cumsum([0] + [math.comb(D, a) for a in range(k + 1)])
+        return self._column_offsets_cache[(D, k)]
+
+    def _column_table(self, D: int, k: int) -> np.ndarray:
+        """
+        (C(D, k), 2^k): table[S, l] is the column of Q that holds s[S, c] for a consumer c whose bits on the members of
+        S are l: bit j of l is c's bit on member j of S. The rows are the subsets S in the order of self._subsets(D, k),
+        the rows of the s-matrix. With Y = the members of S where c is 1, the column is offsets[|Y|] + the colex rank
+        of Y.
+        Example, D = 4, k = 2, S = (1, 3) (row 4): table[4] = [0, 2, 4, 9]
+            l = 0, c is 0 on both 1 and 3:  Y = {}      -> column 0
+            l = 1, c is 1 on 1 only:        Y = {1}     -> column 1 + C(1, 1) = 2
+            l = 2, c is 1 on 3 only:        Y = {3}     -> column 1 + C(3, 1) = 4
+            l = 3, c is 1 on both:          Y = {1, 3}  -> column 5 + C(1, 1) + C(3, 2) = 9
+        """
+        if (D, k) not in self._column_tables_cache:
+            subsets = self._subsets(D, k)                                       # (n_subsets, k), ascending members
+            in_y = (np.arange(2 ** k)[:, None] >> np.arange(k)) & 1             # (2^k, k), member j of S is in Y for l
+            # The colex rank of Y = {y_0 < y_1 < ...} is sum_i C(y_i, i + 1): member j of S is y_i for i = the members
+            # of Y before it
+            members_before = np.cumsum(in_y, axis=1) - in_y                     # (2^k, k)
+            rank = (in_y * self.binomials[subsets[:, None, :], members_before + 1]).sum(axis=2)  # (n_subsets, 2^k)
+            self._column_tables_cache[(D, k)] = self._column_offsets(D, k)[in_y.sum(axis=1)] + rank
+        return self._column_tables_cache[(D, k)]
+
+    def _compute_s_batch(
+        self, consumer_batch: np.ndarray, unique_b: np.ndarray,
+        b_freqs: np.ndarray, D: int, w: float
+    ) -> np.ndarray:
+        """
+        Returns shape (n_subsets, batch), one s-vector row per reported subset of the path features (rows ordered as
+        self._all_subsets(D)), as in the parent class. The computation is explained in the class docstring.
+        """
+        if max(self.metric.orders(D)) > self.MAX_ORDER:
+            return super()._compute_s_batch(consumer_batch, unique_b, b_freqs, D, w)
+        batch_size = len(consumer_batch)
+        valid = (consumer_batch[:, None] | unique_b[None, :]) == ((1 << D) - 1)  # (batch, U_b)
+        # The positions of the consumer (in the batch) and of the background (in unique_b) of every valid pair, ordered
+        # by consumer
+        valid_consumers, valid_backgrounds = np.divmod(np.flatnonzero(valid), len(unique_b))  # (pairs,) each
+        pairs_per_consumer = np.bincount(valid_consumers, minlength=batch_size)              # (batch,)
+        # Only the consumers with valid pairs (active) are computed. pair_rows[i] is the row of the consumer of the i-th
+        # valid pair among them, and the row of a consumer in the sparse matrix starts after the valid pairs of the
+        # consumers before it
+        active = np.flatnonzero(pairs_per_consumer)                                          # (active,)
+        pair_rows = np.repeat(np.arange(len(active)), pairs_per_consumer[active])            # (pairs,)
+        row_starts = np.concatenate(([0], np.cumsum(pairs_per_consumer[active]))).astype(np.int32)  # (active + 1,)
+
+        # As in the parent class: p = D - popcount(b) and n = D - popcount(c) in a valid pair
+        p = D - safe_bitwise_count(unique_b).astype(np.intp)                    # (U_b,)
+        n = D - safe_bitwise_count(consumer_batch).astype(np.intp)              # (batch,)
+        pn = p[valid_backgrounds] * (self.max_depth + 1) + n[valid_consumers]   # (pairs,), the position of [p, n] in a flattened table
+        base = b_freqs[valid_backgrounds]                                       # (pairs,)
+        # Every W_{k,a} has the same sparse structure (the valid pairs), so it is built once and only its values are
+        # replaced. scipy converts int64 indices to int32 on every build, so they are given as int32
+        weights = scipy.sparse.csr_matrix(
+            (base, valid_backgrounds.astype(np.int32), row_starts), shape=(len(active), len(unique_b))
+        )                                                                       # (active, U_b)
+
+        b_zeros = np.ascontiguousarray(neg_bits_matrix(unique_b, D).T)        # (U_b, D), 1 where the background is 0
+        c_bits = bits_matrix(consumer_batch[active], D).astype(np.intp)         # (D, active)
+        # Z_a is built BATCH_SIZE values at a time, and the subsets are looked up SUBSETS_BATCH_ELEMENTS values at a time
+        columns_batch_size = max(1, self.BATCH_SIZE // len(unique_b))
+        subsets_batch_size = max(1, self.SUBSETS_BATCH_ELEMENTS // max(len(active), 1))
+
+        s = np.zeros((self._num_subsets(D), batch_size), dtype=np.float64)
+        for k, block_start, n_subsets in self._order_row_blocks(D):
+            # Q[:, offsets[a]:offsets[a + 1]] = Q_{k,a} = W_{k,a} @ Z_a, the columns in colex order
+            offsets = self._column_offsets(D, k)
+            Q = np.empty((len(active), offsets[-1]), dtype=np.float64)         # (active, sum_a C(D, a))
+            for a in range(k + 1):
+                weights.data = self.contribution_tables[k][a].ravel()[pn] * base  # W_{k,a}
+                if a == 0:    # Z_0 is a column of ones: the sum over the valid pairs of every consumer
+                    Q[:, 0] = np.bincount(pair_rows, weights=weights.data, minlength=len(active))
+                elif a == 1:  # Z_1 is the zero bits of the backgrounds
+                    Q[:, 1:1 + D] = weights @ b_zeros
+                else:
+                    colex_subsets = self._colex_subsets(D, a)
+                    for start in range(0, len(colex_subsets), columns_batch_size):
+                        columns = colex_subsets[start:start + columns_batch_size]  # (columns, a), a few Y of size a
+                        zero_monomials = b_zeros[:, columns[:, 0]] * b_zeros[:, columns[:, 1]]  # (U_b, columns), of Z_a
+                        for j in range(2, a):
+                            zero_monomials *= b_zeros[:, columns[:, j]]
+                        Q[:, offsets[a] + start:offsets[a] + start + len(columns)] = weights @ zero_monomials
+
+            # s[S, c] = Q[c, table[S, l]], where bit j of l is c's bit on member j of S. Both are read by flat position:
+            # table[S * 2^k + l] (ell below) and Q[c * Q.shape[1] + column] (q_rows below)
+            table = self._column_table(D, k).ravel()                            # (n_subsets * 2^k,)
+            q_rows = np.arange(len(active)) * Q.shape[1]                        # (active,), where the rows of Q start
+            all_subsets = self._subsets(D, k)                                   # (n_subsets, k), ascending members
+            for start in range(0, n_subsets, subsets_batch_size):
+                subsets = all_subsets[start:start + subsets_batch_size]         # (subsets, k), a batch of subsets
+                ell = (np.arange(start, start + len(subsets)) << k)[:, None] + c_bits[subsets[:, 0]]  # (subsets, active)
+                for j in range(1, k):
+                    ell += c_bits[subsets[:, j]] << j
+                rows = slice(block_start + start, block_start + start + len(subsets))
+                s[rows, active] = Q.ravel()[table[ell] + q_rows]                # (subsets, active)
+        s *= w
+        return s
+
+
 class MNBackgroundCIIFasterPathToSVectors(MNBackgroundCIIPathToSVectors):
     """
-    WIP - not the default: woodelf_sparse uses MNBackgroundCIIPathToSVectors for the CII metrics.
+    WIP - not the default: woodelf_sparse uses MNBackgroundCIIValidPairsPathToSVectors for the CII metrics.
 
     Faster variant of MNBackgroundCIIPathToSVectors.
     Overrides _compute_s_batch so that the sum over backgrounds becomes dense matrix multiplications,
@@ -241,7 +394,7 @@ class MNBackgroundCIIFasterPathToSVectors(MNBackgroundCIIPathToSVectors):
     The inclusion-exclusion rewrite noted in _compute_s_batch is the natural fix: it replaces
     C(D,k)*2^k rows by (k+1)*sum_{j<=k} C(D,j) (12.7x fewer at D=16, k=10, and the gap widens with k).
     Until that lands this class is only worth choosing for low orders on deep trees, which is why
-    woodelf_sparse defaults to the base class instead.
+    woodelf_sparse does not default to it.
     """
 
     BATCH_SIZE = 10_000_000

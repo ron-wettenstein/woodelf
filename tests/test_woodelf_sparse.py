@@ -142,13 +142,35 @@ def test_mn_background_shap_on_high_depth_models(trainset, testset, xgb_model_de
     BanzhafValues(),
     GeneralShapleyInteractionValues(3, 3)
 ], ids=["shap_iv", "banzhaf_iv", "shap", "banzhaf", "order_3_shap"])
-def test_mn_background_vs_woodelf_hd(trainset, testset, xgb_model, metric):
-    cii_values = woodelf_sparse(xgb_model, testset, trainset, metric)
-    dense_values = woodelf_for_high_depth(xgb_model, testset, trainset, metric)
+def test_mn_background_vs_woodelf_hd(trainset, testset, xgb_model, xgb_model_depth_16, metric):
+    for model in [xgb_model, xgb_model_depth_16]:
+        cii_values = woodelf_sparse(model, testset, trainset, metric)
+        dense_values = woodelf_for_high_depth(model, testset, trainset, metric)
 
-    assert set(cii_values) == set(dense_values)
-    for key in set(cii_values):
-        np.testing.assert_allclose(cii_values[key], dense_values[key], atol=TOLERANCE)
+        assert set(cii_values) == set(dense_values)
+        for key in set(cii_values):
+            np.testing.assert_allclose(cii_values[key], dense_values[key], atol=TOLERANCE)
+
+
+@pytest.mark.parametrize("order", [4, 5])
+def test_mn_background_high_orders_vs_woodelf_hd(order):
+    # A 2 tree model with long paths and few leaves: the target is the length of the chain x_0 > -1, x_1 > -1, ...
+    # Order 4 runs MNBackgroundCIIValidPairsPathToSVectors, and on the longest paths it looks the subsets up in several
+    # batches. Order 5 is above its MAX_ORDER, so the leaves are computed by MNBackgroundCIIPathToSVectors
+    rng = np.random.default_rng(1)
+    X = pd.DataFrame(rng.normal(size=(500, 16)), columns=[f"x{i}" for i in range(16)])
+    y = np.cumprod(X.to_numpy() > -1, axis=1).sum(axis=1).astype(float)
+    params = {"objective": "reg:squarederror", "max_depth": 16, "learning_rate": 0.3, "seed": 0, "nthread": 1}
+    model = xgb.train(params, xgb.DMatrix(X, label=y), 2)
+    consumers, background = X.head(400), X.tail(20)
+    metric = GeneralShapleyInteractionValues(order, order)
+
+    sparse_values = woodelf_sparse(model, consumers, background, metric)
+    dense_values = woodelf_for_high_depth(model, consumers, background, metric)
+
+    assert set(sparse_values) == set(dense_values)
+    for key in sparse_values:
+        np.testing.assert_allclose(sparse_values[key], dense_values[key], atol=TOLERANCE)
 
 
 def test_mn_background_neighbor_leaf_trick_consistency(trainset, testset, xgb_model_depth_16):
