@@ -264,16 +264,14 @@ table.rules th, table.rules td { white-space: normal; vertical-align: top; text-
     <li><strong>The rows explained hardly matter here.</strong> The best rule with an n term (b = −0.25) has a worst
     setting of 1.23× instead of 1.26×.</li>
   </ul>
-  <div class="stack">
+  <details>
+    <summary>All measurements</summary>
+    <div class="stack" style="margin-top:12px">
     <h3>Time spent by each rule</h3>
     <p class="small">The total time of the algorithms a rule picks, divided by the total time if the faster algorithm had
     been picked every time, then how many settings it got wrong (picked an algorithm more than 5% slower). 1.00× is
     perfect. Hover a cell for the worst single setting.</p>
     <div class="tablewrap"><table><thead><tr><th>metrics, with background data</th><th>settings</th><th>woodelf 0.5.3</th><th>this rule</th><th>worst setting</th></tr></thead><tbody><tr><td>Shapley and Banzhaf values</td><td>198</td><td title="worst setting: 6.16× the faster algorithm">1.20× · 28</td><td title="worst setting: 1.14× the faster algorithm">1.00× · 2</td><td>6.16× → 1.14×</td></tr><tr><td>Shapley and Banzhaf interaction values</td><td>108</td><td title="worst setting: 19.19× the faster algorithm">3.32× · 73</td><td title="worst setting: 1.26× the faster algorithm">1.00× · 4</td><td>19.19× → 1.26×</td></tr><tr><td>Interaction indices (the 3 measured)</td><td>135</td><td title="worst setting: 27.59× the faster algorithm">3.58× · 79</td><td title="worst setting: 1.23× the faster algorithm">1.00× · 9</td><td>27.59× → 1.23×</td></tr></tbody></table></div>
-  </div>
-  <details>
-    <summary>All measurements</summary>
-    <div class="stack" style="margin-top:12px">
     <p class="small">Columns are the max_depth of the model, n the rows explained and m the background rows. Cells divide
     sparse WOODELF's time by WoodelfHD's (hover a cell for the seconds of all 10 trees).</p>
     <h3>Shapley and Banzhaf values: sparse WOODELF ÷ WoodelfHD</h3>
