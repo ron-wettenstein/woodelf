@@ -77,6 +77,17 @@ def test_pdp_path_dependent_matches_high_depth_woodelf():
         _assert_order_1_close(actual, reference)
 
 
+def test_pdp_iv_pair_index_does_not_overflow_on_deep_paths():
+    # On D = 17 the pair indices go above what uint8 holds (pair (15, 16) is 135). One background pattern per pair,
+    # with zeros exactly at the pair's two bits_matrix rows, so every pair should get the same share
+    D = 17
+    full = 2 ** D - 1
+    i_idx, j_idx = np.triu_indices(D, k=1)
+    background = np.array([full ^ (1 << (D - 1 - i)) ^ (1 << (D - 1 - j)) for i, j in zip(i_idx, j_idx)], dtype=np.uint32)
+    _, _, _, b_v_3 = PDPIVPathToSVectors(max_depth=D).get_needed_b_vectors(background, D)
+    np.testing.assert_allclose(b_v_3, np.full(len(i_idx), 1 / len(i_idx)))
+
+
 def test_pdp_empty_path_returns_empty():
     assert PDPPathToSVectors(max_depth=DEPTH).get_background_s_matrix([], ALL_PATTERNS, BACKGROUND, w=1.0) == {}
     # PDP-IV needs at least 2 features in the path to have any pair

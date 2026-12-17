@@ -148,9 +148,9 @@ class PDPIVPathToSVectors(PDPPathToSVectors):
         r1 = D - 1 - p_high
         r2 = D - 1 - p_low
 
-        # ensure r1 < r2
-        i = np.minimum(r1, r2)
-        j = np.maximum(r1, r2)
+        # ensure r1 < r2. Cast to intp, as the uint8 bit counts overflow in the pair index arithmetic below (D >= 17)
+        i = np.minimum(r1, r2).astype(np.intp)
+        j = np.maximum(r1, r2).astype(np.intp)
 
         pair_index = i * (2 * D - i - 1) // 2 + (j - i - 1)
 
