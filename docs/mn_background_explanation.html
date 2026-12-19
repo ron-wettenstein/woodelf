@@ -889,11 +889,13 @@ positive = (POS @ (b_freqs * (<span class="nm">1</span> - b_bits)).T).T         
 
     <p>
       This is why <code>hybrid_woodelf</code> switches to MN for deep trees. $U_b$ grows with the number of
-      background rows $m$, so for Shapley and Banzhaf values it switches when $D > 9 + \log_2 m$, and for
-      interaction values when $D > 15 + \log_2 m$
-      (see <a href="woodelf_hybrid_thresholds_29_11_2026.html">the benchmarks</a>). These thresholds were tuned
-      against the classes that compute all the pairs: the archived dense class of A1, and section 11's class. The
-      valid-pairs classes are faster, so the thresholds are worth measuring again.
+      background rows $m$ and $U_c$ with the number of rows explained $n$, so for Shapley and Banzhaf values it
+      switches when $D > \log_2 m + \tfrac{1}{2} \log_2 n - 0.75$ ($n$ counted as at least 100), and for
+      interaction values and indices when $D > \log_2 m + 2$
+      (see <a href="https://github.com/ron-wettenstein/woodelf/blob/main/docs/woodelf_hybrid_thresholds_latest.html">the benchmarks</a>). These thresholds were measured on
+      the valid-pairs classes (woodelf 0.5.3). The earlier ones, $D > 9 + \log_2 m$ and $D > 15 + \log_2 m$, were
+      tuned against the classes that compute all the pairs
+      (<a href="https://github.com/ron-wettenstein/woodelf/blob/main/docs/woodelf_hybrid_thresholds_29_11_2026.html">29 Nov 2026</a>).
     </p>
   </section>
 

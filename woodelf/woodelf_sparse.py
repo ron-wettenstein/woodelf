@@ -28,11 +28,15 @@ except ModuleNotFoundError:
     cp = None
     IMPORTED_CP = False
 
-# The thresholds were benchmarked on a Colab CPU against woodelf main 8c90f32 (WoodelfHD v2 and v2 CII), see
-# docs/woodelf_hybrid_thresholds_29_11_2026.html
+# The thresholds are explained in docs/woodelf_hybrid_thresholds_latest.html. The background thresholds of values,
+# interaction values and v2 CII metrics were benchmarked there on a Colab CPU against woodelf 0.5.3 (sparse WOODELF on
+# the valid pairs only), with 100 to 100,000 background rows and 1,000 to 100,000 consumers. The values floor of 100
+# consumers comes from a laptop check of Shapley values with 1 to 1,000 consumers
 _MAX_DEPTH_FOR_HIGH_WOODELF = 25  # deeper, WoodelfHD's O(2^D) vectors per leaf take gigabytes
-_HIGH_WOODELF_VALUES_DEPTH_OFFSET = 9  # values: sparse WOODELF once depth > 9 + log2(background rows)
-_HIGH_WOODELF_INTERACTIONS_DEPTH_OFFSET = 15  # interaction values and CII metrics: once depth > 15 + log2(background rows)
+_HIGH_WOODELF_VALUES_DEPTH_OFFSET = -0.75  # values: sparse WOODELF once depth > -0.75 + log2(background rows) + 0.5 * log2(consumers)
+_HIGH_WOODELF_VALUES_CONSUMERS_FACTOR = 0.5  # the factor of log2(consumers) in the values threshold
+_MIN_CONSUMERS_IN_VALUES_THRESHOLD = 100  # fewer consumers count as 100: below it the switch point barely moves
+_HIGH_WOODELF_INTERACTIONS_DEPTH_OFFSET = 2  # interaction values and CII metrics: once depth > 2 + log2(background rows)
 _HIGH_WOODELF_CII_DEPTH_OFFSET = 7  # a CardinalityInteractionIndicesMetric that v2 CII does not support runs on WoodelfHD v1
 _MAX_DEPTH_FOR_CII_HIGH_WOODELF = 18  # v1 keeps a diagonal per pair: O(D^2 * 2^D) memory
 _MAX_DEPTH_FOR_PATH_DEPENDENT_HIGH_WOODELF = {ShapleyValues: 15, ShapleyInteractionValues: 22, BanzhafValues: 7}
@@ -41,18 +45,22 @@ _SUPPORTED_SPARSE_BACKGROUND_METRICS = (ShapleyValues, BanzhafValues, Cardinalit
 _SUPPORTED_SPARSE_PATH_DEPENDENT_METRICS = (ShapleyValues, BanzhafValues, ShapleyInteractionValues)
 
 
-def use_sparse_approach(depth, metric, is_background, background_size=None, GPU=False):
+def use_sparse_approach(depth, metric, is_background, background_size=None, consumer_size=None, GPU=False):
     """
     True when sparse WOODELF is expected to be faster than WoodelfHD on trees whose decision patterns are at most
     depth long. In background mode it also depends on the number of background rows: sparse WOODELF pays for every
     pair of distinct consumer and background patterns in a leaf, WoodelfHD pays O(D * 2^D) whatever their number is.
-    The thresholds and the measurements behind them are explained in docs/woodelf_hybrid_thresholds_29_11_2026.html.
+    For Shapley and Banzhaf values it also depends on the number of consumers (at least 100 are counted): with more
+    consumers sparse WOODELF's pairs grow faster than WoodelfHD's work. For interaction values and indices the number of
+    consumers moved the measured switch point too little to be worth a term.
+    The thresholds and the measurements behind them are explained in docs/woodelf_hybrid_thresholds_latest.html.
     Always False on GPU: sparse WOODELF does not support GPU yet.
     """
     if GPU:
         return False
     if is_background:
-        assert background_size is not None, "use_sparse_approach needs the background size in background mode"
+        assert background_size is not None and consumer_size is not None, \
+            "use_sparse_approach needs the background and consumer sizes in background mode"
         if not isinstance(metric, _SUPPORTED_SPARSE_BACKGROUND_METRICS):
             return False
         if depth > _MAX_DEPTH_FOR_HIGH_WOODELF:
@@ -62,7 +70,9 @@ def use_sparse_approach(depth, metric, is_background, background_size=None, GPU=
             return depth > min(_HIGH_WOODELF_CII_DEPTH_OFFSET + math.log2(background_size), _MAX_DEPTH_FOR_CII_HIGH_WOODELF)
         if metric.INTERACTION_VALUE:  # WoodelfHD v2: three shared s vectors give every pair (v2 CII: k + 1 give every k-subset)
             return depth > _HIGH_WOODELF_INTERACTIONS_DEPTH_OFFSET + math.log2(background_size)
-        return depth > _HIGH_WOODELF_VALUES_DEPTH_OFFSET + math.log2(background_size)
+        consumers = max(consumer_size, _MIN_CONSUMERS_IN_VALUES_THRESHOLD)
+        return depth > _HIGH_WOODELF_VALUES_DEPTH_OFFSET + math.log2(background_size) + \
+            _HIGH_WOODELF_VALUES_CONSUMERS_FACTOR * math.log2(consumers)
     for metric_class, max_depth in _MAX_DEPTH_FOR_PATH_DEPENDENT_HIGH_WOODELF.items():
         if isinstance(metric, metric_class):
             return depth > max_depth
@@ -254,9 +264,10 @@ def hybrid_woodelf(
     background_size = None
     if is_background:
         background_size = len(background_data) if isinstance(background_data, pd.DataFrame) else len(next(iter(background_data.values())))
+    consumer_size = len(consumer_data) if isinstance(consumer_data, pd.DataFrame) else len(next(iter(consumer_data.values())))
 
     longest_decision_pattern = max(get_max_unique_features_in_path(tree) for tree in model.trees)
-    use_sparse = use_sparse_approach(longest_decision_pattern, metric, is_background, background_size, GPU)
+    use_sparse = use_sparse_approach(longest_decision_pattern, metric, is_background, background_size, consumer_size, GPU)
 
     if use_sparse:
         return woodelf_sparse(

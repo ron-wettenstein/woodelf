@@ -149,12 +149,12 @@ table.rules th, table.rules td { white-space: normal; vertical-align: top; text-
     <li><strong>WoodelfHD</strong> works through every leaf, over every on/off combination of the features on the
     leaf's path: 2<sup>D</sup> of them for D features. Its time and memory roughly double with each feature added to a
     path. They depend little on how many rows you explain or on the size of the background data. See
-    <a href="https://arxiv.org/abs/2604.10569">the WoodelfHD paper</a>, and <a href="any_order_woodelfhd.html">how it computes interaction
+    <a href="https://arxiv.org/abs/2604.10569">the WoodelfHD paper</a>, and <a href="https://github.com/ron-wettenstein/woodelf/blob/main/docs/any_order_woodelfhd.html">how it computes interaction
     indices of any order</a>.</li>
     <li><strong>Sparse WOODELF</strong> only works with the combinations that occur in your data. In each leaf it pairs
     every distinct row you explain with every distinct background row that reaches it. Its time grows slowly with depth,
     but it grows with the number of rows, most of all with the background size. See
-    <a href="mn_background_explanation.html">how it works with background data</a>.</li>
+    <a href="https://github.com/ron-wettenstein/woodelf/blob/main/docs/mn_background_explanation.html">how it works with background data</a>.</li>
   </ul>
   <p>So WoodelfHD wins on shallow and medium trees, and sparse WOODELF wins on deep ones, earlier the smaller the
   background. Two examples, each on 10 trees: Shapley values at D = 23 with 100 background rows take
@@ -326,7 +326,7 @@ table.rules th, table.rules td { white-space: normal; vertical-align: top; text-
   1.3× to 2.0× at D = 10, 4× to 33× at D = 14
   and 56× to 262× at D = 18. The old one also kept a vector of 2<sup>D</sup> numbers
   for every feature pair or triple, so it ran out of memory on deep trees. With the new one, interaction indices follow
-  the same rule as interaction values. <a href="any_order_woodelfhd.html">How the new algorithm works</a>.</p>
+  the same rule as interaction values. <a href="https://github.com/ron-wettenstein/woodelf/blob/main/docs/any_order_woodelfhd.html">How the new algorithm works</a>.</p>
 </section>
 
 <section id="memory">
