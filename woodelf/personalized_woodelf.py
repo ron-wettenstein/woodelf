@@ -11,7 +11,7 @@ from woodelf.core.decision_patterns import (
 from woodelf.core.path_to_s_vectors.mn_background_p2s import PersonalizedBaselinePathToSVectors
 from woodelf.core.trees.decision_trees_ensemble import DecisionTreeNode
 from woodelf.core.trees.parse_models import load_decision_tree_ensemble_model
-from woodelf.core.utils import get_unique_features_in_path
+from woodelf.core.utils import get_unique_features_in_path, data_to_dict
 
 try:
     import cupy as cp
@@ -113,8 +113,9 @@ def personalized_baseline_woodelf(
     features_set = set(features_subset) if features_subset is not None else None
 
     # Concatenate once (not once per tree): this used to dominate the run time, especially for delta updates
+    # The dict of columns is built once too: the decision patterns generators build it on every call from a DataFrame
     N = len(consumer_data)
-    combined_data = pd.concat([consumer_data, background_data], ignore_index=True)
+    combined_data = data_to_dict(pd.concat([consumer_data, background_data], ignore_index=True), GPU)
 
     values = {}
     for tree in tqdm(model.trees, desc=f"Computing {metric.__class__.__name__} using personalized baseline WOODELF", disable=not verbose):

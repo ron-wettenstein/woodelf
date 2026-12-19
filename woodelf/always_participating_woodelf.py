@@ -13,7 +13,7 @@ from woodelf.core.path_to_s_vectors.archive.lts_polynomial_multiplication import
 )
 from woodelf.core.trees.decision_trees_ensemble import DecisionTreeNode
 from woodelf.core.trees.parse_models import load_decision_tree_ensemble_model
-from woodelf.core.utils import get_unique_features_in_path, get_covers_vector
+from woodelf.core.utils import get_unique_features_in_path, get_covers_vector, data_to_dict
 from woodelf.personalized_woodelf import apply_metric_delta
 
 
@@ -106,6 +106,8 @@ def path_dependent_under_always_participating_features(
             metric=metric, max_depth=effective_depth, always_participating=always_participating_features
         )
     features_set = set(features_subset) if features_subset is not None else None
+    # The dict of columns is built once: the decision patterns generators build it on every call from a DataFrame
+    consumer_data = data_to_dict(consumer_data, GPU=False)
 
     values = {}
     for tree in tqdm(model.trees, desc=f"Computing {metric.__class__.__name__} (always-participating)", disable=not verbose):
