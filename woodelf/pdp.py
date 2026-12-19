@@ -14,7 +14,7 @@ from woodelf.core.trees.decision_trees_ensemble import DecisionTreeNode
 from woodelf.core.trees.parse_models import load_decision_tree_ensemble_model
 from woodelf.core.utils import get_unique_features_in_path
 from woodelf.high_depth_woodelf import woodelf_for_high_depth
-from woodelf.core.utils import get_covers_vector
+from woodelf.core.utils import get_covers_vector, consumer_and_background_to_dict
 
 
 def build_sampled_points_df(data: pd.DataFrame, k: int, seed: int = None):
@@ -102,11 +102,13 @@ def build_points_for_joint_pdp(points_df: pd.DataFrame):
     data = {f: [] for f in points_df.columns}
     k = len(points_df)
     for i, f in enumerate(points_df.columns):
+        parts = []
         for b in bits(i, D):
             if b == 0:
-                data[f].extend(np.tile(points_df[f].values, k))
+                parts.append(np.tile(points_df[f].values, k))
             elif b == 1:
-                data[f].extend(np.repeat(points_df[f].values, k))
+                parts.append(np.repeat(points_df[f].values, k))
+        data[f] = np.concatenate(parts) if parts else []
     return pd.DataFrame(data)
 
 def first_different_bit(n1, n2, D):
@@ -169,9 +171,9 @@ def woodelf_fast_pdp(
         use_woodelfhd: bool = False, avg_prediction: float=None, verbose: bool = True
 ):
     if not model_was_loaded:
-        model_obj = load_decision_tree_ensemble_model(model, list(consumer_data.columns))
+        model_obj = load_decision_tree_ensemble_model(model, list(consumer_data.keys()))
     else:
-        model_obj = model    
+        model_obj = model
 
     if use_woodelfhd:
         pdvs = woodelf_for_high_depth(
@@ -182,9 +184,10 @@ def woodelf_fast_pdp(
     else:
         p2s = PDPPathToSVectors(model_obj.max_depth, GPU)
         pdvs = {}
+        consumer_data_dict, background_data_dict = consumer_and_background_to_dict(consumer_data, background_data, GPU, model_obj)
         for tree in tqdm(model_obj.trees, desc="Preprocessing the trees and computing PDP",
                          disable=not verbose):
-            fast_pdp_for_a_single_tree(tree, consumer_data, background_data, pdvs, p2s, GPU, accurate=accurate)
+            fast_pdp_for_a_single_tree(tree, consumer_data_dict, background_data_dict, pdvs, p2s, GPU, accurate=accurate)
         if verbose:
             p2s.present_statistics()
 
@@ -209,6 +212,7 @@ def woodelf_fast_pdp_iv(
     p2s_iv = PDPIVPathToSVectors(model.max_depth, GPU)
     pdvs = {}
     pdivs = {}
+    consumer_data, background_data = consumer_and_background_to_dict(consumer_data, background_data, GPU, model)
     for tree in tqdm(model.trees, desc="Preprocessing the trees and computing PDP",
                      disable=not verbose):
         fast_pdp_for_a_single_tree(tree, consumer_data, background_data, pdvs, p2s, GPU, accurate=True)

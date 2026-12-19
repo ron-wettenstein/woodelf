@@ -1,9 +1,11 @@
-from typing import Dict, Generator, List, Tuple
+from itertools import combinations
+from typing import Tuple, Generator, List, Dict, Any, Union
 
 import numpy as np
 import pandas as pd
 
 from woodelf.core.trees.decision_trees_ensemble import DecisionTreeNode
+from woodelf.core.utils import data_to_dict
 from woodelf.simple_woodelf import (
     GPU_get_int_dtype_from_depth, get_int_dtype_from_depth
 )
@@ -16,15 +18,15 @@ except ModuleNotFoundError as e:
     IMPORTED_CP = False
 
 
-def init_patterns_dict(tree: DecisionTreeNode, data: pd.DataFrame, GPU: bool, int_dtype):
+def init_patterns_dict(tree: DecisionTreeNode, data: Dict[Any, np.ndarray], GPU: bool, int_dtype):
+    data_length = len(data[list(data.keys())[0]])
     if GPU:
-        data_length = len(data[list(data.keys())[0]])
         root_pattern = cp.zeros(data_length, dtype=int_dtype)
     else:
-        root_pattern = pd.Series(0, index=data.index).to_numpy().astype(int_dtype)
+        root_pattern = np.zeros(data_length, dtype=int_dtype)
     return {tree.index: root_pattern}
 
-def add_children_patterns(patterns_dict, node, path_features, data: pd.DataFrame, GPU: bool, int_dtype=int, ignore_neighbor_leaf: bool = False):
+def add_children_patterns(patterns_dict, node, path_features, data: Dict[Any, np.ndarray], GPU: bool, int_dtype=int, ignore_neighbor_leaf: bool = False):
     """
     Compute the pattern of the provided node given the cahced patterns in the patterns_dict.
     We assume its parent pattern is in this patterns_dict.
@@ -44,10 +46,10 @@ def add_children_patterns(patterns_dict, node, path_features, data: pd.DataFrame
     if not ignore_right:
         right_condition = ~left_condition
         if not GPU:
-            right_condition = right_condition.to_numpy().astype(int_dtype)
+            right_condition = right_condition.astype(int_dtype)
 
     if not GPU:
-        left_condition = left_condition.to_numpy().astype(int_dtype)
+        left_condition = left_condition.astype(int_dtype)
     my_pattern = patterns_dict[node.index]
 
     if node.feature_name not in path_features:
@@ -111,7 +113,8 @@ def _build_subtree_features(root: DecisionTreeNode) -> Dict[int, frozenset]:
 
 
 def decision_patterns_generator_for_feature_subset(
-        tree: DecisionTreeNode, data: pd.DataFrame, features: List[str], GPU: bool = False, ignore_neighbor_leaf: bool = False
+        tree: DecisionTreeNode, data: Union[Dict[Any, np.ndarray], pd.DataFrame], features: List[str], GPU: bool = False,
+        ignore_neighbor_leaf: bool = False
 ) -> Generator[Tuple[DecisionTreeNode, np.array], None, None]:
     """
     Like decision_patterns_generator but only yields leaves whose root-to-leaf path contains at least one
@@ -120,7 +123,10 @@ def decision_patterns_generator_for_feature_subset(
     Preprocessing (post-order) builds a subtree-features map so entire subtrees with no target features
     are skipped in O(1). Once a target feature is encountered on the current path (already_met=True),
     all descendant leaves are yielded without further checks.
+
+    The data is a dict of columns or a DataFrame, as in decision_patterns_generator.
     """
+    data = data_to_dict(data, GPU)
     features_set = set(features)
     subtree_feats = _build_subtree_features(tree)
 
@@ -130,7 +136,7 @@ def decision_patterns_generator_for_feature_subset(
     if tree.depth <= 1:
         ignore_neighbor_leaf = False
 
-    all_features = list(data.columns) if not GPU else list(data.keys())
+    all_features = list(data.keys())
     effective_max_decision_pattern_length = min(tree.depth, len(all_features))
     int_dtype = GPU_get_int_dtype_from_depth(effective_max_decision_pattern_length) if GPU else get_int_dtype_from_depth(effective_max_decision_pattern_length)
     patterns = init_patterns_dict(tree, data, GPU, int_dtype)
@@ -162,8 +168,25 @@ def decision_patterns_generator_for_feature_subset(
             nodes_to_visit_right.append((node.right, child_already_met))
 
 
+def get_value_keys_and_decision_pattern_bits(features_in_path: List, interaction_values: bool) -> List[Tuple]:
+    """
+    The output key of every feature of a path with unique features (of every pair of features when interaction_values
+    is True), with its bit (bits) in the decision patterns. Pairs come as (low bit, high bit) and their key is the
+    sorted pair of features.
+    """
+    depth = len(features_in_path)
+    bits = [1 << (depth - 1 - index) for index in range(depth)] # the first feature in the path is the most significant bit
+    if not interaction_values:
+        return [(features_in_path[index], (bits[index],)) for index in range(depth)]
+    return [
+        (tuple(sorted([features_in_path[index1], features_in_path[index2]])), (bits[index2], bits[index1]))
+        for index1, index2 in combinations(range(depth), 2)
+    ]
+
+
 def decision_patterns_generator(
-        tree: DecisionTreeNode, data: pd.DataFrame, GPU: bool = False, ignore_neighbor_leaf: bool = False
+        tree: DecisionTreeNode, data: Union[Dict[Any, np.ndarray], pd.DataFrame], GPU: bool = False,
+        ignore_neighbor_leaf: bool = False
 ) -> Generator[Tuple[DecisionTreeNode, np.array], None, None]:
     """
     Compute the decision patterns of the provided data for all the root-to-leaf paths in the provided tree.
@@ -173,7 +196,12 @@ def decision_patterns_generator(
     This implementation is RAM efficient. In the naive implementation all the pattern of all the nodes of the
     trees are saved in the RAM (its O(L2^D) RAM). In this implementation only the patterns of the nodes
     of the current path (and their imminent children) as same, achieving an O(D2^D) memory complexity.
+
+    The data is a dict mapping between columns and NumPy arrays, or CuPy arrays when GPU is True. A DataFrame is also
+    accepted and converted here (see data_to_dict), on every call, so callers that run many trees convert it once
+    beforehand.
     """
+    data = data_to_dict(data, GPU)
     nodes_to_visit_left = [tree]
     nodes_to_visit_right = []
 
@@ -181,7 +209,7 @@ def decision_patterns_generator(
         ignore_neighbor_leaf = False
 
     # As we use unique feature decision patterns the length of each pattern can not be longer by the max_depth or the number of unique feature in the dataset
-    features = list(data.columns) if not GPU else list(data.keys())
+    features = list(data.keys())
     effective_max_decision_pattern_length = min(tree.depth, len(features))
     int_dtype = GPU_get_int_dtype_from_depth(effective_max_decision_pattern_length) if GPU else get_int_dtype_from_depth(effective_max_decision_pattern_length)
     patterns = init_patterns_dict(tree, data, GPU, int_dtype)

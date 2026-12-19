@@ -270,6 +270,17 @@
     .complexity-label  { font-weight: 600; min-width: 220px; }
 
     hr { border: none; border-top: 1px solid var(--border); margin: 2.5rem 0; }
+
+    details.archive {
+      margin-top: 3rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--muted);
+      border-radius: 8px;
+      padding: 1rem 1.8rem;
+    }
+    details.archive > summary { cursor: pointer; font-size: 1.3rem; font-weight: 700; color: var(--muted); }
+    details.archive[open] > summary { margin-bottom: 1rem; }
   </style>
 </head>
 <body>
@@ -290,14 +301,17 @@
       <li><a href="#tables">Precomputed Contribution Tables</a></li>
       <li><a href="#base">Base Algorithm — <code>MNBackgroundPathToSVectors</code></a></li>
       <li><a href="#batching">Batching to Avoid Memory Explosion</a></li>
-      <li><a href="#faster">Faster Algorithm — <code>MNBackgroundFasterPathToSVectors</code></a></li>
-      <li><a href="#derivation">Full Derivation of the Factorization</a></li>
+      <li><a href="#valid-pairs">Valid Pairs Only — <code>MNBackgroundValidPairsPathToSVectors</code> (the default)</a></li>
       <li><a href="#neighbor">Neighbor Leaf Trick</a></li>
       <li><a href="#complexity">Complexity Summary</a></li>
       <li><a href="#iv-intuition">Any-Order Interaction Values — Intuition</a></li>
       <li><a href="#iv-simple">Simple Approach — <code>MNBackgroundCIIPathToSVectors</code></a></li>
-      <li><a href="#iv-fast">Fast Approach — <code>MNBackgroundCIIFasterPathToSVectors</code> <span style="color:var(--orange); font-weight:700;">(WIP)</span></a></li>
+      <li><a href="#iv-valid-pairs">Valid Pairs, One Sparse Product per $a$ — <code>MNBackgroundCIIValidPairsPathToSVectors</code> (the default)</a></li>
     </ol>
+    <p style="margin-top:0.6rem;">
+      <a href="#archived_versions">Archived versions</a> (closed by default): the matrix-multiplication classes and the
+      WIP fast CII class, which <code>woodelf_sparse</code> does not use.
+    </p>
   </div>
 
 
@@ -586,12 +600,16 @@
       </div>
     </div>
 
+    <p>
+      This is the reference implementation. In practice <code>woodelf_sparse</code> runs section 7's class, which
+      computes the same values from the valid pairs only.
+    </p>
   </section>
 
 
   <!-- ============================================================ -->
   <section id="batching">
-    <h2>5.5 · Batching to Avoid Memory Explosion</h2>
+    <h2>6 · Batching to Avoid Memory Explosion</h2>
 
     <p>
       The 3D tensors <code>pos_bits</code> and <code>neg_bits</code> in the base class have shape
@@ -612,132 +630,178 @@
         $D \times \text{BATCH_SIZE}$ entries, regardless of $U_c$.
       </p>
       <p style="margin-top:0.6rem;">
-        The faster class (<code>MNBackgroundFasterPathToSVectors</code>) never allocates the 3D
-        tensor at all, so it can afford a 10× larger <code>BATCH_SIZE</code> and still uses far
-        less peak memory than the base class at its smaller limit.
+        The valid-pairs class of section 7 never allocates the 3D tensor. Its largest array is the
+        $(U_c \times U_b)$ boolean <code>valid</code>, so it uses a 10× larger <code>BATCH_SIZE</code> (10,000,000)
+        and still needs far less memory than the base class.
       </p>
     </div>
   </section>
 
 
-  <!-- ============================================================ -->
-  <section id="faster">
-    <h2>6 · Faster Algorithm — <code>MNBackgroundFasterPathToSVectors</code></h2>
+  <section id="valid-pairs">
+    <h2>7 · Valid Pairs Only — <code>MNBackgroundValidPairsPathToSVectors</code></h2>
 
     <p>
-      <code>MNBackgroundFasterPathToSVectors</code> overrides only <code>_compute_s_batch</code>.
-      Everything else — construction, uniquification, batching, neighbor trick — is inherited unchanged.
-      The key improvement is <strong>eliminating the 3D tensor</strong> by factorizing bit spreading
-      into two matrix multiplications.
+      This is the class <code>woodelf_sparse</code> uses by default for Shapley and Banzhaf values with a background.
+      It computes the same S-vectors as the base algorithm of section 5, but only from the <strong>valid
+      pairs</strong>, and with <strong>one sparse matrix product</strong> instead of a $(D \times U_c \times U_b)$
+      tensor.
     </p>
 
-    <div class="card purple">
-      <div class="card-title">The factorization identity</div>
-      <p>Bit $d$ of the <code>positive</code> integer is set iff the consumer follows the path at $d$ AND the background diverges:</p>
+    <h3>Why: valid pairs are rare on deep paths</h3>
+
+    <p>
+      A pair is valid only when all $D$ bits are covered by the consumer or by the background, and every extra
+      feature on the path is another chance to fail. On the deep paths that <code>woodelf_sparse</code> is used for,
+      only a few percent of the pairs are valid:
+    </p>
+
+    <table>
+      <tr><th>Model (IEEE-CIS, XGBoost, 3 trees)</th><th>Consumers / background rows</th><th>Valid pairs</th></tr>
+      <tr><td>depth 22</td><td>50,000 / 10,000</td><td>3.1%</td></tr>
+      <tr><td>depth 25</td><td>10,000 / 1,000</td><td>2.4%</td></tr>
+      <tr><td>depth 25</td><td>50,000 / 10,000</td><td>2.8%</td></tr>
+    </table>
+
+    <p>
+      The base algorithm computes every step over <em>all</em> the pairs, so about 97% of its work multiplies zeros.
+      Below, $P$ is the number of valid pairs in a leaf.
+    </p>
+
+    <h3>Two facts about valid pairs</h3>
+
+    <p>
+      In a valid pair every bit is $1$ in the consumer or in the background, so a $0$ on one side forces a $1$ on
+      the other. That gives two facts:
+    </p>
+
+    <div class="card green">
+      <div class="card-title">Fact 1 · $p$ depends only on $b$, and $n$ only on $c$</div>
+      <p>
+        The positive literals ($c_d = 1, b_d = 0$) are exactly the <strong>zero bits of the background</strong>, and the
+        negative literals ($c_d = 0, b_d = 1$) are exactly the <strong>zero bits of the consumer</strong>:
+      </p>
       <div class="math-block">
-        $$\text{pos_bits}[d, c, b] = c_d \cdot (1 - b_d)$$
+        $$p = D - \text{popcount}(b), \qquad n = D - \text{popcount}(c)$$
       </div>
-      <p>Bit $d$ of the <code>negative</code> integer is set iff the consumer diverges from the path at $d$ AND the background follows:</p>
-      <div class="math-block">
-        $$\text{neg_bits}[d, c, b] = (1 - c_d) \cdot b_d$$
-      </div>
-      <p>where $c_d$ and $b_d$ are the $d$-th bits of consumer and background patterns respectively.</p>
+      <p>
+        In the example of section 2, $b = 0110$ gives $p = 4 - 2 = 2$ and $c = 1101$ gives $n = 4 - 3 = 1$. So reading
+        the tables of section 4 needs one popcount per background and one per consumer, not one per pair.
+      </p>
+      <p style="margin-top:0.5rem;">
+        The code reads both tables with one flat position, <code>key = p * key_stride + n</code>.
+        <code>key_stride</code> is the row length of the tables (the model's maximal depth + 1), and
+        <code>pos_by_key</code> / <code>neg_by_key</code> are the $\alpha$ and $\beta$ tables flattened.
+      </p>
     </div>
 
-    <p>Substituting into the sum over backgrounds and pulling $c_d$ outside (it doesn't depend on $b$):</p>
-
-    <div class="math-block">
-      $$s[d, c] = c_d \cdot \underbrace{\sum_b (1 - b_d) \cdot \text{pos_weighted}_{c,b}}_{\text{total_pos}[c] - \text{BPW}[d,c]}
-               + (1 - c_d) \cdot \underbrace{\sum_b b_d \cdot \text{neg_weighted}_{c,b}}_{\text{BNW}[d,c]}$$
+    <div class="card green">
+      <div class="card-title">Fact 2 · A zero bit of the consumer is a negative literal in every valid pair</div>
+      <p>
+        If $c_d = 0$, then a valid pair must have $b_d = 1$, so feature $d$ is a negative literal. This does not
+        depend on which background it is: <strong>it holds in every valid pair of $c$</strong>.
+      </p>
+      <p style="margin-top:0.5rem;">
+        If $c_d = 1$, feature $d$ is a positive literal when $b_d = 0$ and a null player when $b_d = 1$.
+      </p>
     </div>
 
-    <p>Define the two matrix products:</p>
+    <h3>The identity</h3>
 
-    <div class="math-block">
-      $$\mathbf{BPW} = \mathbf{b_bits} \cdot \mathbf{pos_weighted}^\top \qquad (D \times U_c)$$
-      $$\mathbf{BNW} = \mathbf{b_bits} \cdot \mathbf{neg_weighted}^\top \qquad (D \times U_c)$$
-    </div>
-
-    <p>where $\mathbf{b_bits}$ is the $(D \times U_b)$ binary matrix of background patterns.
-    Let $\text{total_pos}[c] = \sum_b \text{pos_weighted}_{c,b}$. Then the formula collapses to:</p>
+    <p>
+      In section 5, $s[d, c]$ sums $\text{pos_bits}[d,c,b] \cdot \text{pos_weighted}_{c,b} +
+      \text{neg_bits}[d,c,b] \cdot \text{neg_weighted}_{c,b}$ over the backgrounds. By the table of section 2,
+      $\text{pos_bits}[d,c,b] = c_d (1 - b_d)$ and $\text{neg_bits}[d,c,b] = (1 - c_d)\, b_d$. On a valid pair, fact 2
+      turns the second one into just $1 - c_d$. So for each feature $d$ and consumer $c$, only one of the two literal
+      types can occur:
+    </p>
 
     <div class="math-block" style="border-color: #a5b4fc; background: #eef2ff;">
-      $$\boxed{s = \mathbf{BNW} + \mathbf{c_bits} \odot \bigl(\text{total_pos} - \mathbf{BPW} - \mathbf{BNW}\bigr)}$$
+      $$s[d, c] = w_\ell \cdot \begin{cases}
+        \text{total_neg}[c] = \sum_{b \text{ valid}} \beta(p, n)\, \hat{b}_b & \text{if } c_d = 0 \\
+        \sum_{b \text{ valid}} \alpha(p, n)\, \hat{b}_b\, (1 - b_d) & \text{if } c_d = 1
+      \end{cases}$$
     </div>
 
+    <ul style="margin:0.4rem 0 0.4rem 1.4rem;">
+      <li><strong>First line:</strong> one number per consumer, the same for all its zero bits.</li>
+      <li>
+        <strong>Second line:</strong> a matrix product. Let $\mathbf{POS}$ be the $(U_c \times U_b)$ matrix with
+        $\mathbf{POS}[c, b] = \alpha(p, n)$ on the valid pairs and $0$ elsewhere. Let $\mathbf{b\_bits}$ be the
+        $(D \times U_b)$ matrix of the backgrounds' bits, $\mathbf{b\_bits}[d, b] = b_d$. Then the second line is
+        $\mathbf{POS} \cdot \bigl(\hat{b} \odot (1 - \mathbf{b\_bits})\bigr)^\top$, a $(U_c \times D)$ matrix.
+      </li>
+    </ul>
+
     <p>
-      The two dominant operations are now BLAS-optimized matrix multiplications on
-      <em>2D</em> matrices — no 3D tensor is ever allocated.
+      No 3D tensor is needed: the background bits enter through one $(U_b \times D)$ matrix, and the sum over the
+      backgrounds is the product. Then $\mathbf{c\_bits}$, the $(D \times U_c)$ matrix of the consumers' bits, picks
+      the line for each $(d, c)$.
     </p>
+
+    <h3>The sparse matrix</h3>
+
+    <p>
+      $\mathbf{POS}$ has $P$ non-zero entries, one per valid pair, so it is stored as a CSR (compressed sparse row)
+      matrix: the values, their column (the background), and where each row (consumer) starts. All three come from
+      <code>valid</code> with three NumPy calls. A small example with 3 consumers and 4 backgrounds:
+    </p>
+
+    <div class="card">
+      <div class="card-title">Building the CSR matrix from <code>valid</code></div>
+      <table style="margin-top:0.4rem;">
+        <tr><th>Step</th><th>Code</th><th>Result</th></tr>
+        <tr><td>valid pairs</td><td><code>valid</code></td><td><code>[[0,1,0,1], [0,0,0,0], [1,0,0,0]]</code></td></tr>
+        <tr><td>their flat positions, row by row</td><td><code>np.flatnonzero(valid)</code></td><td><code>[1, 3, 8]</code></td></tr>
+        <tr><td>consumer and background of each</td><td><code>np.divmod(positions, U_b)</code></td><td>consumers <code>[0, 0, 2]</code>, backgrounds <code>[1, 3, 0]</code></td></tr>
+        <tr><td>valid pairs per consumer</td><td><code>np.bincount(consumers, minlength=U_c)</code></td><td><code>[2, 0, 1]</code></td></tr>
+        <tr><td>row starts</td><td><code>np.concatenate(([0], np.cumsum(...)))</code></td><td><code>[0, 2, 2, 3]</code></td></tr>
+      </table>
+      <p style="margin-top:0.6rem;">
+        <code>np.flatnonzero</code> reads <code>valid</code> row by row, so the pairs come out ordered by consumer,
+        which is the order CSR needs. Row $c$ holds entries <code>row_starts[c]</code> to
+        <code>row_starts[c+1]</code>. Consumer 1 has no valid pair: its row is empty, so its values are $0$.
+      </p>
+    </div>
 
     <h3>Operations in code</h3>
 
-    <pre><code>c_bits = <span class="fn">bits_matrix</span>(consumer_batch, D)      <span class="cm"># (D, U_c)</span>
-b_bits = <span class="fn">bits_matrix</span>(unique_b, D)             <span class="cm"># (D, U_b)</span>
+    <pre><code>valid = (consumer_batch[:, <span class="kw">None</span>] | unique_b[<span class="kw">None</span>, :]) == (<span class="nm">1</span> &lt;&lt; D) - <span class="nm">1</span>     <span class="cm"># (U_c, U_b), bit operations only</span>
+valid_consumers, valid_backgrounds = np.<span class="fn">divmod</span>(np.<span class="fn">flatnonzero</span>(valid), U_b)  <span class="cm"># (P,) each, ordered by consumer</span>
+row_starts = np.<span class="fn">concatenate</span>(([<span class="nm">0</span>], np.<span class="fn">cumsum</span>(np.<span class="fn">bincount</span>(valid_consumers, minlength=U_c))))  <span class="cm"># (U_c + 1,)</span>
 
-BPW = b_bits @ pos_weighted.T               <span class="cm"># (D, U_b) @ (U_b, U_c) → (D, U_c)</span>
-BNW = b_bits @ neg_weighted.T               <span class="cm"># (D, U_b) @ (U_b, U_c) → (D, U_c)</span>
-total_pos = pos_weighted.sum(axis=<span class="nm">1</span>)       <span class="cm"># (U_c,)</span>
+p_keys = (D - np.<span class="fn">bitwise_count</span>(unique_b)) * key_stride                 <span class="cm"># (U_b,), fact 1: p * key_stride</span>
+n_keys = D - np.<span class="fn">bitwise_count</span>(consumer_batch)                          <span class="cm"># (U_c,), fact 1: n</span>
+key = p_keys[valid_backgrounds] + n_keys[valid_consumers]              <span class="cm"># (P,), the flat (p, n) of each valid pair</span>
+POS = scipy.sparse.<span class="fn">csr_matrix</span>((pos_by_key[key], valid_backgrounds, row_starts))   <span class="cm"># (U_c, U_b), alpha(p, n) on the valid pairs</span>
+total_neg = np.<span class="fn">bincount</span>(valid_consumers, weights=neg_by_key[key] * b_freqs[valid_backgrounds])  <span class="cm"># (U_c,), b_freqs is b-hat</span>
 
-<span class="kw">return</span> (BNW + c_bits * (total_pos - BPW - BNW)) * w</code></pre>
+b_bits, c_bits = <span class="fn">bits_matrix</span>(unique_b, D), <span class="fn">bits_matrix</span>(consumer_batch, D)  <span class="cm"># (D, U_b), (D, U_c)</span>
+positive = (POS @ (b_freqs * (<span class="nm">1</span> - b_bits)).T).T                        <span class="cm"># (D, U_c), one sparse product</span>
+<span class="kw">return</span> np.<span class="fn">where</span>(c_bits, positive, total_neg) * w                    <span class="cm"># (D, U_c), the line picked by c_d</span></code></pre>
 
-    <div class="comparison">
-      <div class="card">
-        <div class="card-title" style="color:var(--red);">Base class</div>
-        <p><strong>Peak allocation:</strong> two $(D \times U_c \times U_b)$ boolean tensors</p>
-        <p><strong>Dominant op:</strong> elementwise multiply + reduce along axis 2</p>
-        <p><strong>BATCH_SIZE:</strong> 1,000,000</p>
-        <p><strong>Cache behavior:</strong> poor — 3D strides jump around in memory</p>
-      </div>
-      <div class="card">
-        <div class="card-title" style="color:var(--green);">Faster class</div>
-        <p><strong>Peak allocation:</strong> two $(D \times U_c)$ and one $(D \times U_b)$ matrix</p>
-        <p><strong>Dominant op:</strong> two BLAS <code>dgemm</code> matrix multiplications</p>
-        <p><strong>BATCH_SIZE:</strong> 10,000,000 (10× larger batch without OOM)</p>
-        <p><strong>Cache behavior:</strong> excellent — matmul is highly cache-optimized</p>
-      </div>
-    </div>
-  </section>
-
-
-  <!-- ============================================================ -->
-  <section id="derivation">
-    <h2>7 · Full Derivation of the Factorization</h2>
-
-    <p>Starting from the definition of $s[d, c]$ in the base class:</p>
-
-    <div class="math-block">
-      $$s[d, c] = \sum_b \bigl(\text{pos_bits}[d,c,b] \cdot \text{pos_weighted}_{c,b} + \text{neg_bits}[d,c,b] \cdot \text{neg_weighted}_{c,b}\bigr)$$
-    </div>
-
-    <div class="derive-arrow">↓ substitute factorization identities</div>
-
-    <div class="math-block">
-      $$= \sum_b \bigl[c_d(1-b_d)\cdot \text{pos_weighted}_{c,b} + (1-c_d)b_d\cdot \text{neg_weighted}_{c,b}\bigr]$$
-    </div>
-
-    <div class="derive-arrow">↓ pull $c_d$ and $(1-c_d)$ outside the sum (independent of $b$)</div>
-
-    <div class="math-block">
-      $$= c_d \sum_b(1-b_d)\cdot\text{pos_weighted}_{c,b} + (1-c_d)\sum_b b_d\cdot\text{neg_weighted}_{c,b}$$
-    </div>
-
-    <div class="derive-arrow">↓ split first sum into total minus $b_d$-weighted part</div>
-
-    <div class="math-block">
-      $$= c_d\Bigl[\underbrace{\sum_b\text{pos_weighted}_{c,b}}_{\text{total_pos}[c]} - \underbrace{\sum_b b_d\cdot\text{pos_weighted}_{c,b}}_{\text{BPW}[d,c]}\Bigr] + (1-c_d)\underbrace{\sum_b b_d\cdot\text{neg_weighted}_{c,b}}_{\text{BNW}[d,c]}$$
-    </div>
-
-    <div class="derive-arrow">↓ expand and collect $\text{BNW}$</div>
-
-    <div class="math-block" style="border-color: #a5b4fc; background: #eef2ff;">
-      $$s[d,c] = \text{BNW}[d,c] + c_d\bigl(\text{total_pos}[c] - \text{BPW}[d,c] - \text{BNW}[d,c]\bigr)$$
-    </div>
+    <h3>Cost and measurements</h3>
 
     <p>
-      The two sums $\text{BPW}$ and $\text{BNW}$ are computed in one matrix multiplication each:
-      $\mathbf{b\_bits} \in \mathbb{R}^{D \times U_b}$ times $\mathbf{pos\_weighted}^\top \in \mathbb{R}^{U_b \times U_c}$.
+      Per leaf, the validity test is still $O(U_c U_b)$, but it is only bit operations, with no factor $D$. Everything
+      else is $O(P)$, and the sparse product is $O(P \cdot D)$, against $O(U_c U_b D)$ for the base algorithm. On large
+      leaves the validity test is now about half of the time.
     </p>
+
+    <p>Against the previous default (the archived dense class of A1, which computed all the pairs with two dense products):</p>
+
+    <ul style="margin:0.4rem 0 0.4rem 1.4rem;">
+      <li><strong>The class alone</strong> (per leaf, summed over a run): $2.4\times$–$6.5\times$ faster, at depth 22 and 25 with 10,000–50,000 consumers.</li>
+      <li><strong>End-to-end</strong> (<code>woodelf_sparse</code>): $2.1\times$–$4.1\times$ at depth 22 with 10,000–50,000 consumers, and $1.7\times$ with 100,000 consumers and 1,000 background rows. On synthetic data at depth 16: $3.1\times$ with 300 / 300, $8.1\times$ with 5,000 / 1,000.</li>
+      <li>
+        <strong>Where it loses:</strong> on tiny leaves, around 2,000 pairs per leaf (a few dozen consumers and
+        backgrounds). There, scipy's fixed cost per call (building the CSR matrix and the product) is larger than the
+        whole dense computation. With 100–300 background rows at depth 16–22 this costs $0.80\times$–$0.91\times$
+        end-to-end.
+      </li>
+    </ul>
+
+    <p>The values match the base algorithm to about $10^{-15}$ relative. The products sum in a different order, so they are not bit-identical.</p>
   </section>
 
 
@@ -794,8 +858,8 @@ total_pos = pos_weighted.sum(axis=<span class="nm">1</span>)       <span class="
       <div>$O(mTL + nTLD + \mathbf{U_c \cdot U_b \cdot T \cdot L \cdot D})$</div>
     </div>
     <div class="complexity-row v2">
-      <div class="complexity-label"><code>MNBackgroundFasterPathToSVectors</code></div>
-      <div>$O(mTL + nTLD + \mathbf{U_c \cdot U_b \cdot T \cdot L \cdot D})$</div>
+      <div class="complexity-label"><code>MNBackgroundValidPairsPathToSVectors</code></div>
+      <div>$O(mTL + nTLD + U_c \cdot U_b \cdot T \cdot L + \mathbf{P \cdot T \cdot L \cdot D})$, with $P$ the valid pairs of a leaf</div>
     </div>
 
     <div class="card highlight" style="margin-top:1.2rem;">
@@ -824,8 +888,14 @@ total_pos = pos_weighted.sum(axis=<span class="nm">1</span>)       <span class="
     </div>
 
     <p>
-      This is why <code>hybrid_woodelf</code> switches to MN when $D > 12$
-      (where $2^D$ becomes prohibitively large for the HighDepth backend).
+      This is why <code>hybrid_woodelf</code> switches to MN for deep trees. $U_b$ grows with the number of
+      background rows $m$ and $U_c$ with the number of rows explained $n$, so for Shapley and Banzhaf values it
+      switches when $D > \log_2 m + \tfrac{1}{2} \log_2 n - 0.75$ ($n$ counted as at least 100), and for
+      interaction values and indices when $D > \log_2 m + 2$
+      (see <a href="https://github.com/ron-wettenstein/woodelf/blob/main/docs/woodelf_hybrid_thresholds_latest.html">the benchmarks</a>). These thresholds were measured on
+      the valid-pairs classes (woodelf 0.5.3). The earlier ones, $D > 9 + \log_2 m$ and $D > 15 + \log_2 m$, were
+      tuned against the classes that compute all the pairs
+      (<a href="https://github.com/ron-wettenstein/woodelf/blob/main/docs/woodelf_hybrid_thresholds_29_11_2026.html">29 Nov 2026</a>).
     </p>
   </section>
 
@@ -1075,19 +1145,21 @@ total_pos = pos_weighted.sum(axis=<span class="nm">1</span>)       <span class="
     </p>
 
     <p>
-      Everything downstream is unchanged: the batching of section 5.5, the scatter through the factorize
+      Everything downstream is unchanged: the batching of section 6, the scatter through the factorize
       inverse, and the neighbor trick of section 8 all operate on keys and never inspect them.
     </p>
 
     <div class="card green">
-      <div class="card-title">Why this is the class in use</div>
+      <div class="card-title">The reference, and the route above <code>MAX_ORDER</code></div>
       <p>
-        Exactly as in section 5, this is the readable reference implementation and the correctness
-        oracle for the fast class below. Its known weakness is that the per-subset reduction is an
-        elementwise multiply-and-sum over a $(U_c \times U_b)$ array, repeated $\binom{D}{k}$ times —
-        no BLAS, poor cache behaviour — which is precisely what section 12 sets out to fix. As measured
-        there, that fix currently pays off only for small $k$, so <code>woodelf_sparse</code> routes the
-        CII metrics through <strong>this</strong> class by default.
+        Exactly as in section 5, this is the readable reference implementation, and the correctness oracle of section
+        12's default class. Its weakness is that the per-subset reduction is an elementwise multiply-and-sum over the
+        whole $(U_c \times U_b)$ array, invalid pairs included, repeated $\binom{D}{k}$ times. Section 12 fixes that.
+      </p>
+      <p style="margin-top:0.5rem;">
+        It is still used by default for some leaves. Section 12's class sends a leaf here when the leaf's highest
+        order is above <code>MAX_ORDER = 4</code>. That includes the any-order metric
+        <code>GeneralShapleyInteractionValues()</code> on every path with more than 4 features.
       </p>
     </div>
 
@@ -1194,15 +1266,329 @@ total_pos = pos_weighted.sum(axis=<span class="nm">1</span>)       <span class="
   </section>
 
 
-  <!-- ============================================================ -->
+  <section id="iv-valid-pairs">
+    <h2>12 · Valid Pairs, One Sparse Product per $a$ — <code>MNBackgroundCIIValidPairsPathToSVectors</code></h2>
+
+    <p>
+      This is the class <code>woodelf_sparse</code> uses by default for the CII metrics with a background, SIV and BIV
+      included (they go through their order-2 CII metric). It gives the same values as section 11, to about
+      $10^{-15}$. But instead of a pass over all the pairs for every subset, it uses the valid pairs only, with one
+      sparse matrix product per order $k$ and split size $a$. It is section 7's idea, applied to subsets.
+    </p>
+
+    <h3>The identity</h3>
+
+    <p>Fix a consumer $c$ and a $k$-subset $S$, and split $S$ by the consumer's bits:</p>
+
+    <div class="math-block">
+      $$Y = \{d \in S : c_d = 1\}, \qquad S \setminus Y = \{d \in S : c_d = 0\}$$
+    </div>
+
+    <div class="card green">
+      <div class="card-title">When is $S$ covered by a valid pair $(c, b)$?</div>
+      <p>
+        <strong>The members of $S \setminus Y$ are always literals.</strong> The consumer is $0$ there, so by fact 2
+        they are negative literals in every valid pair of $c$.
+      </p>
+      <p style="margin-top:0.5rem;">
+        <strong>A member of $Y$ is a literal only when the background is $0$ there.</strong> The consumer is $1$, so it
+        is a positive literal when $b_d = 0$ and a null player when $b_d = 1$.
+      </p>
+      <p style="margin-top:0.5rem;">
+        So $S$ is covered exactly when <strong>the background is $0$ on all of $Y$</strong>. Its positive literals are
+        then the members of $Y$, so $a = |Y|$.
+      </p>
+    </div>
+
+    <p>Putting this into section 11's sum:</p>
+
+    <div class="math-block" style="border-color: #a5b4fc; background: #eef2ff;">
+      $$s[S, c] \;=\; w_\ell \sum_{b \text{ valid}} V_{k,|Y|}[p][n]\; \hat{b}_b \prod_{d \in Y} (1 - b_d)
+        \;=\; w_\ell \cdot Q_{k,|Y|}[c,\, Y], \qquad\quad Q_{k,a} = W_{k,a} \cdot Z_a$$
+    </div>
+
+    <ul style="margin:0.4rem 0 0.4rem 1.4rem;">
+      <li>
+        $W_{k,a}$ is the sparse $(U_c \times U_b)$ matrix with $V_{k,a}[p][n]\, \hat{b}_b$ on the valid pairs. It
+        has the same CSR structure as section 7's $\mathbf{POS}$.
+      </li>
+      <li>
+        $Z_a$ is a $\bigl(U_b \times \binom{D}{a}\bigr)$ matrix, with one column per $a$-subset $Y$ of the path
+        features: $Z_a[b, Y] = \prod_{d \in Y} (1 - b_d)$, which is $1$ when the background is $0$ on all of $Y$.
+      </li>
+    </ul>
+
+    <p>
+      <strong>Why this helps:</strong> the sum over the backgrounds no longer depends on $S$, only on $Y$. Every
+      $k$-subset that gives consumer $c$ the same $Y$ reads the same entry. So one product per $a$ answers all the
+      $k$-subsets, with $\sum_{a \le k} \binom{D}{a}$ columns in total.
+    </p>
+
+    <p>
+      At $k = 1$ this is exactly section 7. $Z_0$ is a column of ones, so $Q_{1,0}$ is $\text{total_neg}$.
+      $Z_1 = 1 - \mathbf{b\_bits}$, so $Q_{1,1}$ is the sparse product of section 7.
+    </p>
+
+    <div class="card">
+      <div class="card-title">Worked example: the consumer of section 2, $c = 1101$, and $S = \{f_1, f_2, f_3\}$</div>
+      <p>
+        The consumer follows the path at $f_0, f_2, f_3$, so $Y = \{f_2, f_3\}$ and $a = 2$. $f_1$ is in
+        $S \setminus Y$: a negative literal in every valid pair of $c$.
+      </p>
+      <table style="margin-top:0.6rem;">
+        <tr><th>Background</th><th>Valid?</th><th>Background on $Y$</th><th>$S$ covered?</th><th>$Z_2[b, \{f_2, f_3\}]$</th></tr>
+        <tr><td>$b = 0011$ (follows at $f_0, f_1$)</td><td>yes, $1101 \mathbin{|} 0011 = 1111$</td><td>$0$ on $f_2$ and $f_3$</td><td>yes: $f_2, f_3$ positive, $f_1$ negative</td><td>1</td></tr>
+        <tr><td>$b = 0110$ (section 2's background)</td><td>yes, $1101 \mathbin{|} 0110 = 1111$</td><td>$1$ on $f_2$</td><td>no: $f_2$ is a null player</td><td>0</td></tr>
+      </table>
+      <p style="margin-top:0.6rem;">
+        So $s[S, c] = w_\ell \cdot Q_{3,2}[c, \{f_2, f_3\}]$: one entry of one product.
+      </p>
+    </div>
+
+    <h3>Computing it</h3>
+
+    <ul style="margin:0.4rem 0 0.4rem 1.4rem;">
+      <li>
+        <strong>One CSR matrix per leaf.</strong> Every $W_{k,a}$ has its non-zeros on the valid pairs, so the matrix
+        is built once (as in section 7) and only its values change:
+        <code>weights.data = tables[k][a][pn] * base</code>.
+      </li>
+      <li>
+        <strong>$Z_0$ and $Z_1$ cost nothing to build.</strong> $Z_0$ is a column of ones, so $Q_{k,0}$ is a
+        <code>np.bincount</code> of the values per consumer. $Z_1$ is the backgrounds' zero bits, $(U_b \times D)$.
+        For $a \ge 2$, a column of $Z_a$ is the product of $a$ zero-bit columns. These columns are built
+        <code>BATCH_SIZE // U_b</code> at a time.
+      </li>
+      <li>
+        <strong>Only the active consumers.</strong> The CSR matrix has a row only for consumers with at least one
+        valid pair, and the other consumers keep $0$. On deep paths most consumers have none: in the IEEE-CIS runs at
+        depth 22 and 25, only 21–34% had one.
+      </li>
+      <li>
+        <strong>One gather per (subset, consumer).</strong> Within each $a$, $Q$'s columns are in <em>colex</em>
+        order: by the largest member, then by the next one. In that order the subset
+        $Y = \{y_0 &lt; y_1 &lt; \cdots\}$ is column $\text{offset}_a + \sum_i \binom{y_i}{i+1}$. For example, with
+        $D = 4$ and $a = 2$ the order is $\{0,1\}, \{0,2\}, \{1,2\}, \{0,3\}, \{1,3\}, \{2,3\}$, and $\{2,3\}$ is at
+        $\binom{2}{1} + \binom{3}{2} = 5$. A subset $S$ has only $2^k$ possible $Y$, one per pattern of the
+        consumer's bits on $S$. So the class caches a $\bigl(\binom{D}{k} \times 2^k\bigr)$ table of their columns,
+        and reads $s[S, c] = Q[c, \text{table}[S, \ell]]$, where bit $j$ of $\ell$ is the consumer's bit on member
+        $j$ of $S$.
+      </li>
+      <li>
+        <strong><code>MAX_ORDER = 4</code>.</strong> A leaf whose highest order is above 4 goes to section 11's
+        class. Two things grow with the order. The table has $\binom{D}{k} 2^k$ entries: about 8 MB over all path
+        lengths up to 25 at order 4, and 59 MB at order 5. And $Q$ has $\sum_{a \le k} \binom{D}{a}$ columns, close to
+        $2^D$ when $k$ is close to $D$ (the any-order metric).
+      </li>
+    </ul>
+
+    <p>
+      Each entry of $Q$ sums the same products as section 11, in a different order, so the values match it to about
+      $10^{-15}$ relative.
+    </p>
+
+    <h3>Operations in code</h3>
+
+    <pre><code>weights = scipy.sparse.<span class="fn">csr_matrix</span>((base, valid_backgrounds, row_starts))  <span class="cm"># (active, U_b), the valid pairs, built once</span>
+<span class="kw">for</span> k, block_start, n_subsets <span class="kw">in</span> <span class="kw">self</span>.<span class="fn">_order_row_blocks</span>(D):
+    Q = np.<span class="fn">empty</span>((n_active, offsets[k + <span class="nm">1</span>]))                       <span class="cm"># (active, sum of C(D, a) for a &lt;= k)</span>
+    <span class="kw">for</span> a <span class="kw">in</span> range(k + <span class="nm">1</span>):
+        weights.data = tables[k][a].<span class="fn">ravel</span>()[pn] * base               <span class="cm"># W_{k,a}: only the values change</span>
+        <span class="kw">if</span> a == <span class="nm">0</span>:                                                  <span class="cm"># Z_0 = ones</span>
+            Q[:, <span class="nm">0</span>] = np.<span class="fn">bincount</span>(pair_rows, weights=weights.data)
+        <span class="kw">elif</span> a == <span class="nm">1</span>:                                                <span class="cm"># Z_1 = the zero bits, (U_b, D)</span>
+            Q[:, <span class="nm">1</span>:<span class="nm">1</span> + D] = weights @ b_zeros
+        <span class="kw">else</span>:                                                        <span class="cm"># Z_a = products of zero-bit columns, in column batches</span>
+            Q[:, offsets[a]:offsets[a + <span class="nm">1</span>]] = weights @ Z_a
+    ell = <span class="fn">consumer_bits_on_each_subset</span>(c_bits, subsets)             <span class="cm"># (subsets, active), in [0, 2^k)</span>
+    s[block_rows, active] = Q[c, column_table[subsets, ell]]          <span class="cm"># one gather per (subset, consumer)</span></code></pre>
+
+    <h3>Cost and measurements</h3>
+
+    <p>
+      Section 11 makes $\binom{D}{k}$ elementwise passes over all $U_c U_b$ pairs, invalid ones included. Here the
+      products touch only the $P$ valid pairs: $P \cdot \sum_{a \le k} \binom{D}{a}$ multiply-adds, each one inside
+      scipy's sparse product. The lookups then cost $\binom{D}{k}$ times the active consumers.
+    </p>
+
+    <p>End-to-end (<code>woodelf_sparse</code>, XGBoost with 3 trees), against section 11's class:</p>
+
+    <table>
+      <tr><th>Data, depth</th><th>Metric</th><th>Consumers / background</th><th>Speedup</th></tr>
+      <tr><td>IEEE-CIS, 16</td><td>SIV</td><td>1,000 / 500</td><td>3.9×</td></tr>
+      <tr><td>IEEE-CIS, 22</td><td>SIV</td><td>1,000 / 100</td><td>4.4×</td></tr>
+      <tr><td>IEEE-CIS, 22</td><td>SIV</td><td>5,000 / 100</td><td>4.2×</td></tr>
+      <tr><td>IEEE-CIS, 22</td><td>GSII order 3</td><td>1,000 / 100</td><td>5.1×</td></tr>
+      <tr><td>IEEE-CIS, 22</td><td>GBII orders 1–3</td><td>1,000 / 100</td><td>5.3×</td></tr>
+      <tr><td>IEEE-CIS, 25</td><td>SIV</td><td>2,000 / 300</td><td>7.2×</td></tr>
+      <tr><td>IEEE-CIS, 25</td><td>BIV</td><td>2,000 / 300</td><td>6.9×</td></tr>
+      <tr><td>IEEE-CIS, 25 (2 trees)</td><td>SIV</td><td>5,000 / 500</td><td>10.5×</td></tr>
+      <tr><td>synthetic, 12</td><td>SIV</td><td>300 / 300</td><td>7.3×</td></tr>
+      <tr><td>synthetic, 16 (1 tree)</td><td>SIV</td><td>300 / 300</td><td>12.5×</td></tr>
+      <tr><td>synthetic, 16 (1 tree)</td><td>GSII order 3</td><td>300 / 300</td><td>14.6×</td></tr>
+    </table>
+  </section>
+
+
+  <details id="archived_versions" class="archive">
+    <summary>Archived versions: classes not used in practice</summary>
+    <p>
+      These classes are correct and stay in the code (the tests compare them with the base class), but
+      <code>woodelf_sparse</code> does not use them: the valid-pairs classes of sections 7 and 12 replaced them.
+      <code>MNBackgroundValidPairsPathToSVectors</code> still inherits from the two matrix-multiplication classes
+      (their <code>BATCH_SIZE</code> and the contribution tables by key), but never runs their
+      <code>_compute_s_batch</code>.
+    </p>
+
+  <section id="faster">
+    <h2>A1 · Matrix Multiplication — <code>MNBackgroundMatrixMultiplicationPathToSVectors</code></h2>
+
+    <p>
+      <code>MNBackgroundMatrixMultiplicationPathToSVectors</code> overrides only <code>_compute_s_batch</code>.
+      Everything else — construction, uniquification, batching, neighbor trick — is inherited unchanged.
+      The key improvement is <strong>eliminating the 3D tensor</strong> by factorizing bit spreading
+      into two matrix multiplications.
+    </p>
+
+    <div class="card purple">
+      <div class="card-title">The factorization identity</div>
+      <p>Bit $d$ of the <code>positive</code> integer is set iff the consumer follows the path at $d$ AND the background diverges:</p>
+      <div class="math-block">
+        $$\text{pos_bits}[d, c, b] = c_d \cdot (1 - b_d)$$
+      </div>
+      <p>Bit $d$ of the <code>negative</code> integer is set iff the consumer diverges from the path at $d$ AND the background follows:</p>
+      <div class="math-block">
+        $$\text{neg_bits}[d, c, b] = (1 - c_d) \cdot b_d$$
+      </div>
+      <p>where $c_d$ and $b_d$ are the $d$-th bits of consumer and background patterns respectively.</p>
+    </div>
+
+    <p>Substituting into the sum over backgrounds and pulling $c_d$ outside (it doesn't depend on $b$):</p>
+
+    <div class="math-block">
+      $$s[d, c] = c_d \cdot \underbrace{\sum_b (1 - b_d) \cdot \text{pos_weighted}_{c,b}}_{\text{total_pos}[c] - \text{BPW}[d,c]}
+               + (1 - c_d) \cdot \underbrace{\sum_b b_d \cdot \text{neg_weighted}_{c,b}}_{\text{BNW}[d,c]}$$
+    </div>
+
+    <p>Define the two matrix products:</p>
+
+    <div class="math-block">
+      $$\mathbf{BPW} = \mathbf{b_bits} \cdot \mathbf{pos_weighted}^\top \qquad (D \times U_c)$$
+      $$\mathbf{BNW} = \mathbf{b_bits} \cdot \mathbf{neg_weighted}^\top \qquad (D \times U_c)$$
+    </div>
+
+    <p>where $\mathbf{b_bits}$ is the $(D \times U_b)$ binary matrix of background patterns.
+    Let $\text{total_pos}[c] = \sum_b \text{pos_weighted}_{c,b}$. Then the formula collapses to:</p>
+
+    <div class="math-block" style="border-color: #a5b4fc; background: #eef2ff;">
+      $$\boxed{s = \mathbf{BNW} + \mathbf{c_bits} \odot \bigl(\text{total_pos} - \mathbf{BPW} - \mathbf{BNW}\bigr)}$$
+    </div>
+
+    <p>
+      The two dominant operations are now BLAS-optimized matrix multiplications on
+      <em>2D</em> matrices — no 3D tensor is ever allocated.
+    </p>
+
+    <h3>Operations in code</h3>
+
+    <pre><code>c_bits = <span class="fn">bits_matrix</span>(consumer_batch, D)      <span class="cm"># (D, U_c)</span>
+b_bits = <span class="fn">bits_matrix</span>(unique_b, D)             <span class="cm"># (D, U_b)</span>
+
+BPW = b_bits @ pos_weighted.T               <span class="cm"># (D, U_b) @ (U_b, U_c) → (D, U_c)</span>
+BNW = b_bits @ neg_weighted.T               <span class="cm"># (D, U_b) @ (U_b, U_c) → (D, U_c)</span>
+total_pos = pos_weighted.sum(axis=<span class="nm">1</span>)       <span class="cm"># (U_c,)</span>
+
+<span class="kw">return</span> (BNW + c_bits * (total_pos - BPW - BNW)) * w</code></pre>
+
+    <div class="comparison">
+      <div class="card">
+        <div class="card-title" style="color:var(--red);">Base class</div>
+        <p><strong>Peak allocation:</strong> two $(D \times U_c \times U_b)$ boolean tensors</p>
+        <p><strong>Dominant op:</strong> elementwise multiply + reduce along axis 2</p>
+        <p><strong>BATCH_SIZE:</strong> 1,000,000</p>
+        <p><strong>Cache behavior:</strong> poor — 3D strides jump around in memory</p>
+      </div>
+      <div class="card">
+        <div class="card-title" style="color:var(--green);">Faster class</div>
+        <p><strong>Peak allocation:</strong> two $(D \times U_c)$ and one $(D \times U_b)$ matrix</p>
+        <p><strong>Dominant op:</strong> two BLAS <code>dgemm</code> matrix multiplications</p>
+        <p><strong>BATCH_SIZE:</strong> 10,000,000 (10× larger batch without OOM)</p>
+        <p><strong>Cache behavior:</strong> excellent — matmul is highly cache-optimized</p>
+      </div>
+    </div>
+
+    <h3>The same two products, faster — <code>MNBackgroundMatrixMultiplicationFasterPathToSVectors</code></h3>
+
+    <p>
+      This subclass computes the same $\mathbf{BPW}$ and $\mathbf{BNW}$, about $2\times$ faster, with fact 1 of
+      section 7 ($p = D - \text{popcount}(b)$ and $n = D - \text{popcount}(c)$ in a valid pair). It was the default
+      before the valid-pairs class, and uses the fact in three ways:
+    </p>
+    <ul style="margin:0.4rem 0 0.4rem 1.4rem;">
+      <li>
+        <strong>No popcount over the pairs.</strong> One popcount per background and one per consumer. The table
+        position <code>key = p * key_stride + n</code> is the sum of a $(U_b,)$ vector and a $(U_c,)$ vector.
+      </li>
+      <li>
+        <strong>One key for both tables, and no mask.</strong> The flattened tables get a $0$ appended at
+        <code>invalid_key</code>. The pairs that are not valid read it, instead of being multiplied by
+        <code>valid</code>.
+      </li>
+      <li>
+        <strong>$\hat{b}$ folded into the background bits.</strong> The products are
+        <code>(b_bits * b_freqs) @ pos_contributions.T</code>. The frequencies multiply a $(D \times U_b)$ matrix, not
+        two $(U_c \times U_b)$ arrays.
+      </li>
+    </ul>
+  </section>
+
+  <section id="derivation">
+    <h2>A2 · Full Derivation of the Factorization</h2>
+
+    <p>Starting from the definition of $s[d, c]$ in the base class:</p>
+
+    <div class="math-block">
+      $$s[d, c] = \sum_b \bigl(\text{pos_bits}[d,c,b] \cdot \text{pos_weighted}_{c,b} + \text{neg_bits}[d,c,b] \cdot \text{neg_weighted}_{c,b}\bigr)$$
+    </div>
+
+    <div class="derive-arrow">↓ substitute factorization identities</div>
+
+    <div class="math-block">
+      $$= \sum_b \bigl[c_d(1-b_d)\cdot \text{pos_weighted}_{c,b} + (1-c_d)b_d\cdot \text{neg_weighted}_{c,b}\bigr]$$
+    </div>
+
+    <div class="derive-arrow">↓ pull $c_d$ and $(1-c_d)$ outside the sum (independent of $b$)</div>
+
+    <div class="math-block">
+      $$= c_d \sum_b(1-b_d)\cdot\text{pos_weighted}_{c,b} + (1-c_d)\sum_b b_d\cdot\text{neg_weighted}_{c,b}$$
+    </div>
+
+    <div class="derive-arrow">↓ split first sum into total minus $b_d$-weighted part</div>
+
+    <div class="math-block">
+      $$= c_d\Bigl[\underbrace{\sum_b\text{pos_weighted}_{c,b}}_{\text{total_pos}[c]} - \underbrace{\sum_b b_d\cdot\text{pos_weighted}_{c,b}}_{\text{BPW}[d,c]}\Bigr] + (1-c_d)\underbrace{\sum_b b_d\cdot\text{neg_weighted}_{c,b}}_{\text{BNW}[d,c]}$$
+    </div>
+
+    <div class="derive-arrow">↓ expand and collect $\text{BNW}$</div>
+
+    <div class="math-block" style="border-color: #a5b4fc; background: #eef2ff;">
+      $$s[d,c] = \text{BNW}[d,c] + c_d\bigl(\text{total_pos}[c] - \text{BPW}[d,c] - \text{BNW}[d,c]\bigr)$$
+    </div>
+
+    <p>
+      The two sums $\text{BPW}$ and $\text{BNW}$ are computed in one matrix multiplication each:
+      $\mathbf{b\_bits} \in \mathbb{R}^{D \times U_b}$ times $\mathbf{pos\_weighted}^\top \in \mathbb{R}^{U_b \times U_c}$.
+    </p>
+  </section>
+
   <section id="iv-fast">
-    <h2>12 · The Fast Approach — <code>MNBackgroundCIIFasterPathToSVectors</code> <span style="color:var(--orange); font-size:0.7em; font-weight:700; letter-spacing:0.05em;">WIP</span></h2>
+    <h2>A3 · The Fast Approach — <code>MNBackgroundCIIFasterPathToSVectors</code> <span style="color:var(--orange); font-size:0.7em; font-weight:700; letter-spacing:0.05em;">WIP</span></h2>
 
     <div class="card orange">
       <div class="card-title">Work in progress — not the default</div>
       <p>
         This class is <strong>not</strong> what <code>woodelf_sparse</code> uses for the CII metrics;
-        section 11's class is. The restructuring below is correct — it is verified against the simple
+        section 12's class is (with section 11's above its <code>MAX_ORDER</code>). The restructuring below is correct — it is verified against the simple
         class — but as the measurements later in this section show, it is only faster for small $k$ and
         becomes <em>dramatically slower</em> beyond the crossover, because the factorization it relies
         on carries an extra $2^k$ in its row count. The fix is known and sketched at the end of this
@@ -1211,7 +1597,7 @@ total_pos = pos_weighted.sum(axis=<span class="nm">1</span>)       <span class="
     </div>
 
     <p>
-      The fast class earns its speed the same way section 6 did — by finding a factorization that
+      The fast class earns its speed the same way A1 did — by finding a factorization that
       <strong>separates the consumer index from the background index</strong>, so the sum over $b$ becomes
       a matrix multiplication. The order-$k$ identity is the direct generalization of
       $\text{pos_bits} = c_d(1 - b_d)$.
@@ -1238,7 +1624,7 @@ total_pos = pos_weighted.sum(axis=<span class="nm">1</span>)       <span class="
       </p>
       <p style="margin-top:0.6rem;">
         At $k = 1$ the two splits $A = \{d\}$ and $A = \emptyset$ give back
-        $c_d \cdot (1 - b_d)$ and $(1 - c_d) \cdot b_d$: sections 6 and 7 are this identity's $k=1$ case.
+        $c_d \cdot (1 - b_d)$ and $(1 - c_d) \cdot b_d$: A1 and A2 are this identity's $k=1$ case.
       </p>
     </div>
 
@@ -1312,7 +1698,7 @@ b_bits = <span class="fn">bits_matrix</span>(unique_b, D)                 <span 
     <div class="card orange">
       <div class="card-title">Three independent bounds</div>
       <p>
-        <strong>1 · Consumer batching</strong> — inherited from section 5.5, bounding $U_c \times U_b$.
+        <strong>1 · Consumer batching</strong> — inherited from section 6, bounding $U_c \times U_b$.
       </p>
       <p style="margin-top:0.5rem;">
         <strong>2 · Streaming over $a$</strong> — only one $W_a$ exists at a time. The shared
@@ -1403,8 +1789,8 @@ b_bits = <span class="fn">bits_matrix</span>(unique_b, D)                 <span 
     </div>
 
     <p>
-      At $k = 1$ this is $\binom{D}{1}2^1 = 2D$, the two matmuls of section 6, and the bet pays off
-      exactly as it did there. But the $2^k$ is a real asymptotic cost, not a constant: section 6 won
+      At $k = 1$ this is $\binom{D}{1}2^1 = 2D$, the two matmuls of A1, and the bet pays off
+      exactly as it did there. But the $2^k$ is a real asymptotic cost, not a constant: A1 won
       because BLAS beat elementwise at <em>identical</em> operation counts, whereas here BLAS has to win
       by a factor of $2^k$ just to break even. The table above is where that stops happening — around
       $k = 5$ at $D = 22$.
@@ -1425,13 +1811,18 @@ b_bits = <span class="fn">bits_matrix</span>(unique_b, D)                 <span 
         order. It is currently recorded as a comment in <code>_compute_s_batch</code> and left
         unimplemented — which is exactly why this section is marked WIP.
       </p>
+      <p style="margin-top:0.5rem;">
+        Section 12 gets a polynomial row count another way, without the signed recombination. On the valid pairs,
+        only the background's zero bits on $Y$ need a mask, so there is one AND-monomial per $Y$:
+        $\sum_{a \le k} \binom{D}{a}$ columns, and no $2^k$.
+      </p>
     </div>
 
     <div class="comparison">
       <div class="card">
         <div class="card-title" style="color:var(--green);">Simple CII class</div>
         <p><strong>Dominant op:</strong> $\binom{D}{k}$ elementwise reductions over $(U_c \times U_b)$</p>
-        <p><strong>Role:</strong> the default for background interaction values, and the correctness oracle</p>
+        <p><strong>Role:</strong> the correctness oracle, and the default for leaves above <code>MAX_ORDER</code> (section 12 is the default below it)</p>
         <p><strong>Scaling in $k$:</strong> steady — no auxiliary structure grows with $2^k$</p>
       </div>
       <div class="card">
@@ -1441,13 +1832,15 @@ b_bits = <span class="fn">bits_matrix</span>(unique_b, D)                 <span 
         <p><strong>Scaling in $k$:</strong> $2^k$ rows in both time and cached memory — the open problem</p>
       </div>
     </div>
+  </section>
+  </details>
 
-    <hr/>
+  <hr/>
 
     <p style="color:var(--muted); font-size:0.88rem; text-align:center;">
       WOODELF — Background SHAP MN Approach · Presented for internal review
     </p>
-  </section>
+
 
 </div>
 </body>

@@ -1,10 +1,11 @@
 import numpy as np
+import pytest
 
 from woodelf.core.cube_metric import ShapleyValues, BanzhafValues, \
     GeneralShapleyInteractionValues, GeneralBanzhafInteractionValues
 from woodelf.core.path_to_s_vectors.mn_background_p2s import MNBackgroundPathToSVectors
 from woodelf.core.path_to_s_vectors.mn_background_cii_p2s import MNBackgroundCIIPathToSVectors, \
-    MNBackgroundCIIFasterPathToSVectors
+    MNBackgroundCIIFasterPathToSVectors, MNBackgroundCIIValidPairsPathToSVectors
 
 # The any-order metrics themselves are tested against the direct computation framework in
 # tests/core/test_cube_metric.py. This module tests the path-to-s-vectors classes that compute them.
@@ -26,7 +27,8 @@ def test_cii_contribution_tables_match_order_1_contribution_matrices():
         np.testing.assert_allclose(tables[1][0], neg_matrix, atol=EXACT_TOLERANCE)
 
 
-def test_cii_faster_matches_naive_on_random_patterns():
+@pytest.mark.parametrize("p2s_cls", [MNBackgroundCIIFasterPathToSVectors, MNBackgroundCIIValidPairsPathToSVectors])
+def test_cii_matches_naive_on_random_patterns(p2s_cls):
     rng = np.random.default_rng(4)
     features_in_path = [f"f{i}" for i in range(D)]
     consumer_patterns = rng.integers(0, 2 ** D, size=40)
@@ -36,14 +38,14 @@ def test_cii_faster_matches_naive_on_random_patterns():
     naive_s_matrix = MNBackgroundCIIPathToSVectors(metric, max_depth=D).get_background_s_matrix(
         features_in_path, consumer_patterns, background_patterns, 1.5, -0.7
     )
-    faster_s_matrix = MNBackgroundCIIFasterPathToSVectors(metric, max_depth=D).get_background_s_matrix(
+    s_matrix = p2s_cls(metric, max_depth=D).get_background_s_matrix(
         features_in_path, consumer_patterns, background_patterns, 1.5, -0.7
     )
 
-    assert set(naive_s_matrix) == set(faster_s_matrix)
+    assert set(naive_s_matrix) == set(s_matrix)
     for subset in naive_s_matrix:
         np.testing.assert_allclose(
-            naive_s_matrix[subset], faster_s_matrix[subset], atol=EXACT_TOLERANCE
+            naive_s_matrix[subset], s_matrix[subset], atol=EXACT_TOLERANCE
         )
 
 

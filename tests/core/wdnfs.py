@@ -219,14 +219,4 @@ COMPLEX_WDNFS = [
     WDNF(ROBUST_DOMINANCE),         # heavy specific cube + contradictory noise
 ]
 
-def unite_all_wdnfs(wdnfs):
-    wdnf = WDNF([])
-    for other_wdnf in wdnfs:
-        wdnf.extend(other_wdnf)
-    return wdnf
-
-UNITED_SIMPLED_WDNFS = unite_all_wdnfs(SIMPLE_WDNFS)
-UNITED_COMPLEX_WDNFS = unite_all_wdnfs(COMPLEX_WDNFS)
-UNITED_WDNFS = [UNITED_SIMPLED_WDNFS, UNITED_COMPLEX_WDNFS]
-
-ALL_WDNFs = MY_WDNFs + SIMPLE_WDNFS + COMPLEX_WDNFS + UNITED_WDNFS
+ALL_WDNFs = MY_WDNFs + SIMPLE_WDNFS + COMPLEX_WDNFS

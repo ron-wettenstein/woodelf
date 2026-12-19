@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 import numpy as np
 import scipy
@@ -20,7 +20,13 @@ class PathToSVectors:
     Abstract base class for all path-to-s-vectors calculators.
     Subclasses implement get_background_s_matrix and/or get_path_dependent_s_matrix.
     Both methods return Dict[feature_key -> np.array[N_consumers]].
+
+    Subclasses with COMPUTES_CONSUMER_VALUES = True also implement get_background_consumer_values and
+    get_path_dependent_consumer_values, which return the leaf's values of every consumer (indexed like
+    consumer_patterns) instead of s vectors that the caller indexes by consumer_patterns itself.
     """
+    COMPUTES_CONSUMER_VALUES = False
+
     def __init__(self, metric: CubeMetric, max_depth: int, GPU: bool = False):
         self.metric = metric
         self.max_depth = max_depth
@@ -36,6 +42,26 @@ class PathToSVectors:
         self, features_in_path: List, consumer_patterns: np.ndarray,
         covers: np.ndarray, w: float, w_neighbor: float = None
     ) -> Dict:
+        raise NotImplementedError
+
+    def get_background_consumer_values(
+        self, features_in_path: List, consumer_patterns: np.ndarray,
+        background_patterns: np.ndarray, w: float, w_neighbor: float = None, values: Optional[Dict] = None
+    ) -> Optional[Dict]:
+        """
+        Returns the leaf's values of every consumer: Dict[feature_key -> np.array[len(consumer_patterns)]].
+        If values is given, the leaf's values are added into it in place and None is returned.
+        """
+        raise NotImplementedError
+
+    def get_path_dependent_consumer_values(
+        self, features_in_path: List, consumer_patterns: np.ndarray,
+        covers: np.ndarray, w: float, w_neighbor: float = None, values: Optional[Dict] = None
+    ) -> Optional[Dict]:
+        """
+        Returns the leaf's values of every consumer: Dict[feature_key -> np.array[len(consumer_patterns)]].
+        If values is given, the leaf's values are added into it in place and None is returned.
+        """
         raise NotImplementedError
 
     def present_statistics(self):
@@ -62,20 +88,15 @@ class WoodelfPathToSVectors(PathToSVectors):
         Build the 2^D f vector from cover ratios (Formula 9 of the article).
         covers[i] is the proceed-cover ratio for the i-th unique feature in the path.
         """
-        D = len(covers)
-        if D == 0:
-            return np.ones(1, dtype=np.float32)
-        f_size = 2 ** D
-        f = np.ones(f_size)
-        for i in range(D):
-            proceed_cover = covers[i]
-            f = f * np.tile(
-                np.array(
-                    [1 - proceed_cover] * (f_size // 2 ** (1 + i)) +
-                    [proceed_cover]     * (f_size // 2 ** (1 + i))
-                ),
-                2 ** i
-            )
+        f = np.ones(1)
+        for proceed_cover in covers:
+            # Append the bit of the next feature (the first feature is the most significant bit): every pattern so far
+            # splits into the one that does not proceed with the feature (bit 0) and the one that does (bit 1)
+            # The f vector starts at [1] and doubles in size with every feature, 
+            # (for example [c_l1, c_r1], [c_l1 * c_l2, c_l1 * c_r2, c_r1 * c_l2, c_r1 * c_r2], etc),
+            # so the final f vector has size 2^D.
+            # In each iteration we do f = np.stack([f * (1 - proceed_cover), f * proceed_cover], axis=1).ravel(), but np.multiply.outer is faster.
+            f = np.multiply.outer(f, [1 - proceed_cover, proceed_cover]).ravel()
         return f.astype(np.float32)
 
     @staticmethod
@@ -85,21 +106,11 @@ class WoodelfPathToSVectors(PathToSVectors):
         Implements improvement 3 of Sec. 9.1: for a pair of sibling leaves, the neighbor's
         frequency array is a specific interleaved swap of the current leaf's array.
         """
-        if GPU:
-            idx = cp.arange(len(f))
-            neighbor_f = cp.zeros_like(f)
-        else:
-            idx = np.arange(len(f))
-            neighbor_f = np.zeros_like(f)
-
-        neighbor_f_shift_left = neighbor_f.copy()
-        neighbor_f_shift_left[1:] = f[:-1]
-        neighbor_f_shift_left[(idx & 1) == 0] = 0
-
-        neighbor_f_shift_right = neighbor_f.copy()
-        neighbor_f_shift_right[:-1] = f[1:]
-        neighbor_f_shift_right[(idx & 1) == 1] = 0
-        return neighbor_f_shift_left + neighbor_f_shift_right
+        # The neighbor's array is f with the two elements of every pair (2k, 2k+1) swapped: its element i is f[i ^ 1].
+        # We do reshape(-1, 2), which views f as a matrix with one row per pair, then [:, ::-1], which reverses every
+        # row (still a view, nothing is copied yet), and finally flatten(), which copies the rows back into a new 1D
+        # array, so f itself is not changed. Works for NumPy and CuPy arrays alike
+        return f.reshape(-1, 2)[:, ::-1].flatten()
 
     def compose_with_neighbor_trick(
         self, features_in_path: List, f: np.ndarray, w: float, w_neighbor: float = None
